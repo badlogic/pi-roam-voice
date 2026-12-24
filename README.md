@@ -121,11 +121,11 @@ Open a session, tap the microphone beside Send, and allow the microphone. Pick y
   address from `VoiceService.roomUrl`) is bridged on the server to the service's `/room`. The server signs in with the
   token and sets the identity headers from the request's person, never from the page. Only the room's commands pass
   (`reset`, `vad`, `config`, `speak`, `cancel`), and audio passes both ways.
-- **The prompt section** (`voice`): on while anyone's voice mode is on in a conversation and reads answers to them. Each person's switch
-  (`VoiceMode` on the session's worker, for those with Send) lives with their page's hold of it, so a page closed or a
-  lost Send turns it off. It asks for short plain spoken sentences, an announcement before tools, and long work
-  handed to a subagent (talking over the agent stops its run). It also asks for answers in the voice's language when
-  that isn't English.
+- **The prompt section** (`voice`): on while anyone's voice mode is on in a conversation and reads answers to them.
+  Each person's switch (`VoiceMode` on the session's worker, for those with Send) lives with their page's hold of it,
+  so a page closed or a lost Send turns it off. It asks for short plain spoken sentences, an announcement before
+  tools, and long work handed to a subagent (talking over the agent stops its run). It also asks for answers in the
+  voice's language when that isn't English.
 - **The pipeline** is p2's voice plugin (`voice/`: the engine, pibot's barge-in detector, playback, interruption by
   words, transcripts waiting for the link, Markdown to speech), ported by way of the game lab's copy. Added here: the
   audio unlocked in the starting tap, the wake lock taken again when the page comes back, and microphone errors in
