@@ -29,6 +29,7 @@ import {
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { MyPreferences } from "@earendil-works/pi-roam/v1/preferences";
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
@@ -43,7 +44,17 @@ import {
 	thingsStore,
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
-import { LOG_PATH, SAMPLE_PATH, SAMPLE_TEXT, SpeechKind, VoiceService } from "../contract.ts";
+import {
+	AnswersPreference,
+	LOG_PATH,
+	PausePreference,
+	SAMPLE_PATH,
+	SAMPLE_TEXT,
+	SpeechKind,
+	UtterancePreference,
+	VoicePreference,
+	VoiceService,
+} from "../contract.ts";
 import { VoiceStore } from "../store.ts";
 import { FAKE_WAV, type FakeSpeech, fakeSpeech } from "./fake-speech.ts";
 
@@ -260,6 +271,22 @@ describe("a person's voice room", () => {
 			),
 			"forbidden",
 		);
+	});
+});
+
+describe("the preferences", () => {
+	it("are kept by the server for the person who sets them", async () => {
+		const chosen = [
+			[VoicePreference, { engine: "supertonic", voice: "supertonic-F1", speed: 1.2, language: "de" }],
+			[PausePreference, 0.7],
+			[UtterancePreference, "write"],
+			[AnswersPreference, "show"],
+		] as const;
+		for (const [{ name, version }, value] of chosen) {
+			await as(anna, async (ctx) => (await ctx.get(MyPreferences, { key: name })).set({ version, value }, ctx));
+			const kept = await as(anna, async (ctx) => (await ctx.get(MyPreferences, { key: name })).current.value);
+			assert.deepEqual(kept, { version, value });
+		}
 	});
 });
 

@@ -7,8 +7,9 @@
 //   conversation's voice room for a person who may send to its agent.
 // - `VoiceMode` (on a session's worker): a person's voice mode in one conversation, which turns the prompt section on
 //   (short spoken answers), for whoever may send there.
-// - the person's voice (engine, voice, speed, language) and their pause before an utterance is sent: preferences, so
-//   each person keeps one choice on every browser and in every conversation.
+// - the person's voice (engine, voice, speed, language), their pause before an utterance is sent, whether it is sent or
+//   written into the message box, and whether answers are read to them: preferences, so each person keeps one choice on
+//   every browser and in every conversation.
 // - the routes: the voice room's socket, a voice's sample, the page's voice log, and the token drop.
 
 import {
@@ -20,6 +21,7 @@ import {
 	nul,
 	num,
 	obj,
+	oneOf,
 	opt,
 	Server,
 	Session,
@@ -125,9 +127,9 @@ export const VoiceService = voicePlugin.remote("service", {
 });
 
 /**
- * A person's voice mode in one conversation (on the session's worker): `on` is the caller's; while anyone's is on, the
- * conversation's prompt asks for short spoken answers, in `language` when it isn't English. Send (whoever may send to
- * the agent) switches it; it lasts while the person's page holds it.
+ * A person's voice mode in one conversation (on the session's worker): `on` is the caller's, while answers are read to
+ * them; while anyone's is on, the conversation's prompt asks for short spoken answers, in `language` when it isn't
+ * English. Send (whoever may send to the agent) switches it; it lasts while the person's page holds it.
  */
 export const VoiceMode = voicePlugin.remote("mode", {
 	version: 1,
@@ -159,6 +161,20 @@ export const PausePreference = voicePlugin.preference<number>("pause", {
 	version: 1,
 	schema: num({ min: MIN_PAUSE, max: MAX_PAUSE }),
 	default: DEFAULT_PAUSE,
+});
+
+/** What becomes of an utterance: sent as the person's message, or written into the message box for them to send. */
+export const UtterancePreference = voicePlugin.preference<"send" | "write">("utterance", {
+	version: 1,
+	schema: oneOf("send", "write"),
+	default: "send",
+});
+
+/** What becomes of an answer: read aloud, or only shown in the conversation. */
+export const AnswersPreference = voicePlugin.preference<"read" | "show">("answers", {
+	version: 1,
+	schema: oneOf("read", "show"),
+	default: "read",
 });
 
 /** `WS <ROOM_PATH>/<session>/<conversation>`: the person's voice room of a conversation (a single-use address). */

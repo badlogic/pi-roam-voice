@@ -1,7 +1,8 @@
 // The Voice section of the person's own settings (`?modal=pi.chrome.me/voice`): how voice mode sounds and listens to
 // them, in every conversation and on every browser (preferences): the voice (the speech service's engines and their
-// voices, a sheet; a tap picks one and plays it), the language it speaks where the engine has several, the speed, and
-// the pause before what they said is sent. A pick is saved at once; the speed and the language play the voice again.
+// voices, a sheet; a tap picks one and plays it), the language it speaks where the engine has several, the speed, the
+// pause before what they said is sent, whether it is sent or written into the message box, and whether answers are read
+// aloud. A pick is saved at once; the speed and the language play the voice again.
 
 import { Stack, Text } from "@earendil-works/elanor-react";
 import {
@@ -20,7 +21,15 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import { engineLabel, languagesOf, PAUSES, resolved, resolveVoice, SPEEDS } from "./choice.ts";
-import { PausePreference, type VoiceChoice, VoicePreference, VoiceService, type Voices } from "./contract.ts";
+import {
+	AnswersPreference,
+	PausePreference,
+	UtterancePreference,
+	type VoiceChoice,
+	VoicePreference,
+	VoiceService,
+	type Voices,
+} from "./contract.ts";
 import { messages } from "./messages.ts";
 import { playSample, stopSample } from "./page-fetch.ts";
 
@@ -57,6 +66,8 @@ function Choices({ voices }: { readonly voices: Voices | null }) {
 	const sheet = useSheet();
 	const [choice, setChoice] = usePreference(VoicePreference);
 	const [pause, setPause] = usePreference(PausePreference);
+	const [utterance, setUtterance] = usePreference(UtterancePreference);
+	const [answers, setAnswers] = usePreference(AnswersPreference);
 	const action = useAction();
 	const { engine, voice, language, speed } = resolveVoice(voices, choice);
 	const languages = languagesOf(engine);
@@ -121,6 +132,28 @@ function Choices({ voices }: { readonly voices: Voices | null }) {
 						label: t("seconds", value.toFixed(1)),
 					}))}
 					value={String(pause)}
+				/>
+				<PickRow
+					data={{ "data-voice-utterance": utterance }}
+					description={t("utteranceHint")}
+					label={t("utterance")}
+					onPick={(next) => void action.overlap((ctx) => setUtterance(next, ctx))}
+					options={[
+						{ value: "send", label: t("utteranceSend") },
+						{ value: "write", label: t("utteranceWrite") },
+					]}
+					value={utterance}
+				/>
+				<PickRow
+					data={{ "data-voice-answers": answers }}
+					description={t("answersHint")}
+					label={t("answers")}
+					onPick={(next) => void action.overlap((ctx) => setAnswers(next, ctx))}
+					options={[
+						{ value: "read", label: t("answersRead") },
+						{ value: "show", label: t("answersShow") },
+					]}
+					value={answers}
 				/>
 			</RowList>
 			<ErrorLine text={action.error} />

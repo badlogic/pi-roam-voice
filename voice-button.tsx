@@ -7,9 +7,10 @@
 //
 // The engine (`voice/engine.ts`, p2's) is one per conversation shown: leaving the conversation (another session, a
 // subagent's tab) suspends its voice mode, coming back starts it again until a tap turns it off; closing the page ends
-// it. Each utterance becomes the person's message (AgentConversation's Send, as the composer's), the agent's answers
-// are read aloud in the person's voice (their preference), and the prompt asks for spoken answers while it runs
-// (`VoiceMode`, on the session's worker).
+// it. Each utterance becomes the person's message (AgentConversation's Send, as the composer's), or text in the message
+// box where they chose that (`UtterancePreference`), the agent's answers are read aloud in the person's voice (their
+// preference), and the prompt asks for spoken answers while it runs (`VoiceMode`, on the session's worker); neither where
+// they chose to have answers only shown (`AnswersPreference`).
 
 import { IconButton, Tooltip } from "@earendil-works/elanor-react";
 import { type Context, reportError, type SessionId } from "@earendil-works/pi-roam/v1";
@@ -20,7 +21,15 @@ import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import type { ComposerButtonProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useSyncExternalStore } from "react";
 import { resolved } from "./choice.ts";
-import { PausePreference, VoiceMode, VoicePreference, VoiceService, type Voices } from "./contract.ts";
+import {
+	AnswersPreference,
+	PausePreference,
+	UtterancePreference,
+	VoiceMode,
+	VoicePreference,
+	VoiceService,
+	type Voices,
+} from "./contract.ts";
 import { MicIcon, MicOffIcon } from "./icons.tsx";
 import { messages } from "./messages.ts";
 import { sendLog } from "./page-fetch.ts";
@@ -77,9 +86,9 @@ function stopOthers(key: string, engine: VoiceEngine): void {
 }
 
 /** The composer's voice control: only in a session's conversation. */
-export function VoiceButton({ where }: ComposerButtonProps) {
+export function VoiceButton({ where, insert }: ComposerButtonProps) {
 	if (where.session === undefined || where.conversation === undefined) return null;
-	return <VoiceControl conversation={where.conversation} session={where.session} />;
+	return <VoiceControl conversation={where.conversation} insert={insert} session={where.session} />;
 }
 
 /** What the control reads of the speech service: whether it is set up, and its voices (the engine's choice). */
@@ -101,9 +110,11 @@ const remembered = new Set<string>();
 function VoiceControl({
 	session,
 	conversation,
+	insert,
 }: {
 	readonly session: SessionId;
 	readonly conversation: ConversationKey;
+	readonly insert: ComposerButtonProps["insert"];
 }) {
 	const { t } = useMessages(messages);
 	const params = useMemo(() => ({ session, conversation }), [session, conversation]);
@@ -115,8 +126,12 @@ function VoiceControl({
 	const mode = modeHold.kind === "ready" ? modeHold.held.can.send : undefined;
 	const [choice] = usePreference(VoicePreference);
 	const [pause] = usePreference(PausePreference);
+	const [utterance] = usePreference(UtterancePreference);
+	const [answers] = usePreference(AnswersPreference);
 	const voices = serviceHeld?.data.voices ?? null;
-	const engine = useVoiceEngine({ session, conversation, feed, serviceHeld, voices, choice, mode });
+	const write = utterance === "write" ? insert : undefined;
+	const read = answers === "read";
+	const engine = useVoiceEngine({ session, conversation, feed, serviceHeld, voices, choice, mode, write, read });
 	const key = `${session}#${conversation}`;
 
 	// The person's pause reaches the room (again after each welcome: the engine keeps it).
@@ -227,6 +242,10 @@ type EngineInputs = {
 	readonly voices: Voices | null;
 	readonly choice: Parameters<typeof resolved>[1];
 	readonly mode: Held<typeof VoiceMode>["can"]["send"];
+	/** Where what the person says is written; undefined while it is sent. */
+	readonly write: ComposerButtonProps["insert"] | undefined;
+	/** Whether answers are read aloud. */
+	readonly read: boolean;
 };
 
 /**
@@ -234,7 +253,17 @@ type EngineInputs = {
  * `roomUrl`), its chat the conversation as the person (Read, Send, Stop), its voice the person's preference against the
  * service's voices, and its switch the worker's `VoiceMode` (set while it runs, again whenever that object is new).
  */
-function useVoiceEngine({ session, conversation, feed, serviceHeld, voices, choice, mode }: EngineInputs): VoiceEngine {
+function useVoiceEngine({
+	session,
+	conversation,
+	feed,
+	serviceHeld,
+	voices,
+	choice,
+	mode,
+	write,
+	read,
+}: EngineInputs): VoiceEngine {
 	const [, changed] = useReducer((count: number) => count + 1, 0);
 	// The conversation's calls (sends, stops, the view's watch) may be out together, a send while one is out included
 	// (`overlap`, as the composer's); the room's address is the service's.
@@ -242,9 +271,9 @@ function useVoiceEngine({ session, conversation, feed, serviceHeld, voices, choi
 	const { overlap: ask } = useAction(serviceHeld);
 	const { overlap: switchRun } = useAction(mode);
 	// What the engine reads when it acts (after the commit): the latest of each.
-	const now = useRef({ feed, serviceHeld, voices, choice, run, ask, mode, switchRun });
+	const now = useRef({ feed, serviceHeld, voices, choice, run, ask, mode, switchRun, write, read });
 	useLayoutEffect(() => {
-		now.current = { feed, serviceHeld, voices, choice, run, ask, mode, switchRun };
+		now.current = { feed, serviceHeld, voices, choice, run, ask, mode, switchRun, write, read };
 	});
 	const engine = useMemo(
 		() =>
@@ -265,8 +294,9 @@ function useVoiceEngine({ session, conversation, feed, serviceHeld, voices, choi
 					changed();
 					live.changed();
 				},
-				() => true,
+				() => now.current.read,
 				sendLog,
+				() => now.current.write,
 			),
 		[session, conversation],
 	);
@@ -300,9 +330,11 @@ function useVoiceEngine({ session, conversation, feed, serviceHeld, voices, choi
 	// The person's voice reaches the room.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the engine reads the voice through `now`.
 	useEffect(() => engine.voiceChanged(), [engine, voices, choice]);
-	// The worker's switch follows the engine: on while it runs (set again for a new object: a worker that started
-	// again forgot it), off when it stops; its language, the voice's.
-	const running = engine.running;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the engine reads the choice through `now`.
+	useEffect(() => engine.readingChanged(), [engine, read]);
+	// The worker's switch follows the engine: on while it runs and reads answers aloud (set again for a new object: a
+	// worker that started again forgot it), off when it stops; its language, the voice's.
+	const running = engine.running && read;
 	const language = running ? resolved(voices, choice).language : undefined;
 	useEffect(() => {
 		if (mode === undefined) return;

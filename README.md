@@ -16,8 +16,12 @@ voice mode is on, the conversation's prompt asks for short spoken answers.
 - **Tap the orb** while an answer is read to stop the reading; tap it again to turn voice mode off. The small
   microphone beside it mutes you while keeping voice mode on.
 - **Your voice:** Your settings → Voice: the voice (every engine's voices; a tap plays it), the language it speaks
-  where the engine has several, the speed, and the pause before what you said is sent. These are your preferences:
-  the same in every conversation and on every browser.
+  where the engine has several, the speed, the pause before what you said is sent, whether it is sent, and whether
+  answers are read aloud. These are your preferences: the same in every conversation and on every browser.
+- **Send it yourself:** with **What you say** set to "Written", each pause writes what you said at the cursor, for you to
+  correct and send. The agent keeps working while you talk; "stop" still stops it.
+- **Read the answers yourself:** with **Answers** set to "Silent", nothing is read aloud to you, and the conversation's
+  prompt no longer asks for spoken answers for you.
 - **On a phone:** the tap that turns voice mode on also unlocks the audio (iOS Safari plays audio only after a tap).
   The screen stays on while voice mode runs, where the browser can keep it on. If the browser holds the audio back
   (after a locked screen, or after you come back to a conversation whose voice mode was on), the line says so and the
@@ -108,15 +112,16 @@ Open a session, tap the microphone beside Send, and allow the microphone. Pick y
 - **Who may use voice in a session:** whoever may send to its agent (Send on the session's agent thing, as
   `SessionAccess` answers it). The room's address is refused to anyone else, and an open room closes the moment Send
   is taken back.
-- **One voice per person**, not per conversation: the voice and the pause are the person's preferences
-  (`badlogic.voice.voice`, `badlogic.voice.pause`). Each person has a voice room of their own per conversation on the
-  speech service (`p2-roam-<hash of session, conversation and person>`), where they are its owner: the room says the
-  agent's answers in their voice, and their other tabs and devices join the same room, so a sentence is said once.
+- **One voice per person**, not per conversation: the voice, the pause, whether what they say is sent and whether
+  answers are read aloud are the person's preferences (`badlogic.voice.voice`, `badlogic.voice.pause`,
+  `badlogic.voice.utterance`, `badlogic.voice.answers`). Each person has a voice room of their own per conversation on
+  the speech service (`p2-roam-<hash of session, conversation and person>`), where they are its owner: the room says
+  the agent's answers in their voice, and their other tabs and devices join the same room, so a sentence is said once.
 - **Browsers never reach the speech service.** `WS /x/badlogic.voice/room/<session>/<conversation>` (a single-use
   address from `VoiceService.roomUrl`) is bridged on the server to the service's `/room`. The server signs in with the
   token and sets the identity headers from the request's person, never from the page. Only the room's commands pass
   (`reset`, `vad`, `config`, `speak`, `cancel`), and audio passes both ways.
-- **The prompt section** (`voice`): on while anyone's voice mode is on in a conversation. Each person's switch
+- **The prompt section** (`voice`): on while anyone's voice mode is on in a conversation and reads answers to them. Each person's switch
   (`VoiceMode` on the session's worker, for those with Send) lives with their page's hold of it, so a page closed or a
   lost Send turns it off. It asks for short plain spoken sentences, an announcement before tools, and long work
   handed to a subagent (talking over the agent stops its run). It also asks for answers in the voice's language when

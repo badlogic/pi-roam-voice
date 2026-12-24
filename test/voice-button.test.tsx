@@ -1,7 +1,8 @@
 // Voice mode on the page (page stand-ins): the composer's microphone shows only in a session's conversation, while the
 // speech service is set up and the reader may send to the agent; a tap without a microphone (jsdom has none) says why
 // on the button and in the line under the composer. The Voice section of the person's settings lists the service's
-// voices, and a voice picked is saved as the person's preference.
+// voices, and a voice picked is saved as the person's preference, as is what becomes of what they say (sent, or written
+// into the message box) and of the answers: the agent is asked for spoken ones only while they are read aloud.
 
 import assert from "node:assert/strict";
 import { afterEach, it } from "node:test";
@@ -17,11 +18,12 @@ import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { type PageStandIns, pageStandIns, type StandIn, standInValue } from "@earendil-works/pi-roam/v1/testing/page";
 import { waitFor } from "@testing-library/dom";
-import { VoiceMode, VoiceService, type Voices } from "../contract.ts";
+import { AnswersPreference, UtterancePreference, VoiceMode, VoiceService, type Voices } from "../contract.ts";
 import { voicesOf } from "../speech.ts";
 import { VoiceButton, VoiceStatus } from "../voice-button.tsx";
 import { VoiceSection } from "../voice-settings.tsx";
 import { FAKE_VOICES } from "./fake-speech.ts";
+import { Room, silentPage } from "./silent-page.ts";
 
 const pi = ids.workspace("pi");
 const session = ids.session("talk") as SessionId;
@@ -59,11 +61,10 @@ function service(configured: boolean): StandIn {
 }
 
 /** The session's conversation and voice mode switch on its worker, for a reader with `ticks`. */
-function worker(ticks: readonly ("read" | "send" | "stop")[]): StandIn {
+function worker(ticks: readonly ("read" | "send" | "stop")[], view = standInValue<JsonValue>(null)): StandIn {
 	return {
 		session,
 		serve: (host, calls) => {
-			const view = standInValue<JsonValue>(null);
 			const returned = standInValue<JsonValue>([]);
 			host.serve(
 				AgentConversation,
@@ -104,9 +105,10 @@ function worker(ticks: readonly ("read" | "send" | "stop")[]): StandIn {
 }
 
 /** The composer's two parts, where a session's composer draws them. */
-function Composer() {
-	const where = { workspace: session, session, conversation };
-	const props = { where, insert: () => {}, focus: () => {} };
+type ComposerProps = { readonly of?: ConversationKey; readonly insert?: (value: unknown) => void };
+function Composer({ of = conversation, insert = () => {} }: ComposerProps) {
+	const where = { workspace: session, session, conversation: of };
+	const props = { where, insert, focus: () => {} };
 	return (
 		<div>
 			<VoiceButton {...props} />
@@ -121,7 +123,7 @@ async function open(serve: readonly StandIn[]): Promise<PageStandIns> {
 			tree: TREE,
 			serve,
 			builtIns: ["things", "preferences"],
-			answers: () => null,
+			answers: ({ method }) => (method === "roomUrl" ? { url: "/room" } : null),
 		},
 		context,
 	);
@@ -180,4 +182,95 @@ it("lists the service's voices in the Voice section and saves the one picked as 
 			language: "en",
 		});
 	});
+});
+
+it("sends what the person says until they choose to have it written, and saves that as the person's", async () => {
+	const p = await open([service(true)]);
+	p.render(<VoiceSection />);
+	await p.user.click(await p.screen.findByText("Sent"));
+	await p.user.click(await p.screen.findByText("Written"));
+	await waitFor(() => {
+		const saved = p.log.calls.find((call) => call.method === "set" && String(call.contract).includes("preferences"));
+		assert.equal((saved?.args as { value?: unknown } | undefined)?.value, "write");
+	});
+});
+
+it("sends what the person says, or writes it into the message box, as they chose", async () => {
+	const p = await open([service(true), worker(["read", "send", "stop"])]);
+	silentPage();
+	const written: unknown[] = [];
+	const sent = () =>
+		p.log.calls.filter(({ method }) => method === "submit").map(({ args }) => (args as { parts: unknown }).parts);
+	// A conversation of its own: the page remembers the one whose voice mode was on before.
+	p.render(
+		<>
+			<Composer insert={(value) => written.push(value)} of={"2" as ConversationKey} />
+			<VoiceSection />
+		</>,
+	);
+	await p.user.click(await p.screen.findByRole("button", { name: "Turn voice mode on" }));
+	await p.screen.findByRole("button", { name: /^Listening/ });
+	Room.last.hears("The first one.");
+	await waitFor(() => assert.deepEqual([sent(), written], [[["The first one."]], []]));
+
+	p.behavior.setPreference(UtterancePreference, "write");
+	await waitFor(() => assert.notEqual(document.querySelector("[data-voice-utterance=write]"), null));
+	Room.last.hears("The second one.");
+	assert.deepEqual([sent(), written], [[["The first one."]], ["The second one."]]);
+});
+
+it("reads answers aloud until the person chooses to have them only shown, and saves that as the person's", async () => {
+	const p = await open([service(true)]);
+	p.render(<VoiceSection />);
+	await p.user.click(await p.screen.findByText("Aloud"));
+	await p.user.click(await p.screen.findByText("Silent"));
+	await waitFor(() => {
+		const saved = p.log.calls.find((call) => call.method === "set" && String(call.contract).includes("preferences"));
+		assert.equal((saved?.args as { value?: unknown } | undefined)?.value, "show");
+	});
+});
+
+it("reads answers aloud and asks the agent for spoken ones, and neither while they are only shown", async () => {
+	const answers = (...texts: string[]) => ({
+		entries: texts.map((text, id) => ({
+			id,
+			model: [{ role: "assistant", timestamp: id, content: [{ type: "text", text }] }],
+		})),
+		docs: {},
+	});
+	const view = standInValue<JsonValue>(answers());
+	const p = await open([service(true), worker(["read", "send", "stop"], view)]);
+	silentPage();
+	const asked = () =>
+		p.log.calls
+			.filter((call) => call.contract === VoiceMode.name)
+			.map((call) => (call.args as { readonly on: boolean }).on);
+	const told = () => Room.last.told.filter(({ type }) => type === "speak" || type === "cancel");
+	// A conversation of its own: the page remembers the one whose voice mode was on before.
+	p.render(<Composer of={"3" as ConversationKey} />);
+	await p.user.click(await p.screen.findByRole("button", { name: "Turn voice mode on" }));
+	await waitFor(() => assert.deepEqual(asked(), [true]));
+	await p.screen.findByRole("button", { name: /^Listening/ });
+	view.set(answers("One."));
+	await waitFor(() =>
+		assert.deepEqual(
+			told().map(({ text }) => text),
+			["One."],
+		),
+	);
+
+	p.behavior.setPreference(AnswersPreference, "show");
+	await waitFor(() => assert.deepEqual(asked(), [true, false]));
+	await waitFor(() => assert.equal(told().at(-1)?.type, "cancel"));
+	view.set(answers("One.", "Two."));
+
+	p.behavior.setPreference(AnswersPreference, "read");
+	await waitFor(() => assert.deepEqual(asked(), [true, false, true]));
+	view.set(answers("One.", "Two.", "Three."));
+	await waitFor(() =>
+		assert.deepEqual(
+			told().map(({ text }) => text),
+			["One.", undefined, "Three."],
+		),
+	);
 });

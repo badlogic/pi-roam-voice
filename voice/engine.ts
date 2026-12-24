@@ -204,6 +204,7 @@ export class VoiceEngine {
 	audioBlocked = false;
 
 	readonly #chat: () => VoiceChat | undefined;
+	readonly #write: () => ((text: string) => void) | undefined;
 	readonly #settings: () => VoiceSettings;
 	readonly #onChange: () => void;
 	readonly #room: VoiceRoom;
@@ -246,7 +247,8 @@ export class VoiceEngine {
 		cutSpeech: () => this.#muteCurrent("barge-in", true),
 		stopRun: () => {
 			const chat = this.#chat();
-			if (chat) this.#transcripts.stopping(chat.stop());
+			// Words that are only written stop no run.
+			if (chat && this.#write() === undefined) this.#transcripts.stopping(chat.stop());
 		},
 		dropStream: () => {
 			this.#bargeInDetector.resetStreaming();
@@ -349,8 +351,9 @@ export class VoiceEngine {
 
 	/**
 	 * `chat` is asked for the conversation's current reference each time (it is replaced after a server restart).
-	 * `producer`: this browser has the answers read aloud and sets the room's voice (the owner's); everyone else only
-	 * hears them.
+	 * `producer`: this browser has the answers read aloud and sets the room's voice (the owner's, unless they chose to have
+	 * them only shown); everyone else only hears them. `write` takes each utterance of a person who sends it themselves,
+	 * also without a conversation; undefined: it is sent.
 	 */
 	constructor(
 		room: VoiceRoom,
@@ -359,6 +362,7 @@ export class VoiceEngine {
 		onChange: () => void,
 		producer: () => boolean,
 		sendLog?: (batch: LogBatch) => Promise<void>,
+		write: () => ((text: string) => void) | undefined = () => undefined,
 	) {
 		this.#room = room;
 		this.#chat = chat;
@@ -366,6 +370,7 @@ export class VoiceEngine {
 		this.#onChange = onChange;
 		this.#producer = producer;
 		this.#sendLog = sendLog;
+		this.#write = write;
 	}
 
 	/** The people of the room talking now (not this one), by name. */
@@ -386,6 +391,14 @@ export class VoiceEngine {
 	/** The room's voice changed (the owner's choice): the room is told. */
 	voiceChanged(): void {
 		if (this.#producer()) this.#sendConfig();
+	}
+
+	/** Whether answers are read here changed: what is said ends, and answers known by now are never read. */
+	readingChanged(): void {
+		if (!this.#running) return;
+		if (this.#speaking()) this.#send({ type: "cancel" });
+		this.#muteCurrent("reading changed");
+		this.voiceChanged();
 	}
 
 	get running(): boolean {
@@ -841,6 +854,11 @@ export class VoiceEngine {
 				.catch((error: unknown) => this.#report(`Stop failed: ${messageOf(error)}`));
 			return;
 		}
+		const write = this.#write();
+		if (write !== undefined) {
+			write(text);
+			return;
+		}
 		const chat = this.#chat();
 		const message = voiceMessage(text, chat?.chatMode ?? false, chat?.agentName);
 		// What Pi was saying is superseded by a message for Pi (in chat mode, people talking with each other leave Pi
@@ -918,10 +936,11 @@ export class VoiceEngine {
 
 	/**
 	 * What the agent may be saying now or said a moment ago (to tell its echo from the speaker): the latest answers'
-	 * text, and the sentences asked of the room lately (an answer cut or older than the latest two included).
+	 * text while answers are read here, and the sentences asked of the room lately (an answer cut or older than the latest
+	 * two included).
 	 */
 	#recentAnswers(): string[] {
-		const view = this.#currentView();
+		const view = this.#producer() ? this.#currentView() : null;
 		const answers = view
 			? responses(view)
 					.slice(-2)
