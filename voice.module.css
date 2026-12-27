@@ -1,0 +1,185 @@
+/* Voice mode in the composer: the microphone, the orb while voice mode is on, its mute switch, the error dot, and the
+   line under the composer. The orb's colour says the phase; it grows and glows with the sound (`--level`). */
+
+.control {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+}
+
+.button {
+	position: relative;
+}
+
+.mute[aria-pressed="true"] {
+	color: var(--semantic-color-text-negative);
+}
+
+/* An error: a dot on the button (its words in the label, the tooltip and the line under the composer). */
+.dot {
+	position: absolute;
+	inset-block-start: 4px;
+	inset-inline-end: 4px;
+	inline-size: 7px;
+	block-size: 7px;
+	border-radius: 50%;
+	background: var(--semantic-color-text-negative);
+}
+
+.orb {
+	--level: 0;
+	--orb: #7b8cff;
+	display: block;
+	inline-size: 18px;
+	block-size: 18px;
+	border-radius: 50%;
+	background: radial-gradient(
+		circle at 35% 30%,
+		#fff 0%,
+		var(--orb) 55%,
+		color-mix(in srgb, var(--orb) 60%, #000) 100%
+	);
+	box-shadow: 0 0 calc(4px + var(--level) * 14px) color-mix(in srgb, var(--orb) 70%, transparent);
+	transform: scale(calc(1 + var(--level) * 0.5));
+	transition:
+		transform 70ms linear,
+		box-shadow 70ms linear,
+		background 300ms;
+}
+
+.orb[data-phase="listening"] {
+	animation: breathe 2.4s ease-in-out infinite;
+}
+
+.orb[data-phase="hearing"] {
+	--orb: #2fb36b;
+}
+
+.orb[data-phase="thinking"],
+.orb[data-phase="working"] {
+	--orb: #e0a020;
+	background: conic-gradient(from 0deg, var(--orb), #fff, var(--orb));
+	animation: spin 1.2s linear infinite;
+}
+
+.orb[data-phase="talking"] {
+	--orb: #2fb36b;
+	opacity: 0.75;
+}
+
+.orb[data-phase="speaking"] {
+	--orb: #a26bff;
+}
+
+/* Speech is being asked for: the speaking colour, faint and breathing, until a sentence plays. */
+.orb[data-phase="preparing"] {
+	--orb: #a26bff;
+	opacity: 0.6;
+	animation: breathe 1.2s ease-in-out infinite;
+}
+
+.orb[data-phase="connecting"] {
+	opacity: 0.5;
+	animation: breathe 1s ease-in-out infinite;
+}
+
+.orb[data-phase="error"] {
+	--orb: #d04040;
+}
+
+@keyframes breathe {
+	50% {
+		transform: scale(0.85);
+		opacity: 0.8;
+	}
+}
+
+@keyframes spin {
+	to {
+		transform: rotate(1turn);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.orb,
+	.orb[data-phase] {
+		animation: none;
+		transition: none;
+	}
+}
+
+/* Under the composer: an error, in plain words. */
+.failed {
+	font-size: 0.8125rem;
+	color: var(--semantic-color-text-negative);
+}
+
+/* How far the setup is, under the composer. */
+.going {
+	font-size: 0.8125rem;
+	color: var(--semantic-color-text-secondary);
+}
+
+/* The download's share as a ring around the microphone; it breathes while the server starts. */
+.ring {
+	position: absolute;
+	inset: 2px;
+	border-radius: 50%;
+	pointer-events: none;
+	background: conic-gradient(
+		var(--semantic-color-text-link, #5b6cff) calc(var(--percent) * 1%),
+		color-mix(in srgb, currentColor 18%, transparent) 0
+	);
+	mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+}
+
+.ring[data-state="starting"] {
+	background: var(--semantic-color-text-link, #5b6cff);
+	animation: breathe 1.2s ease-in-out infinite;
+}
+
+/* Why it couldn't be set up; the system's words under Details. */
+.trouble {
+	color: var(--semantic-color-text-negative);
+}
+
+.trouble > details {
+	margin-block-start: 0.4em;
+	font-size: 0.8125rem;
+	color: var(--semantic-color-text-secondary);
+}
+
+.trouble summary {
+	padding-block: 0.4em;
+	cursor: pointer;
+}
+
+.trouble code {
+	overflow-wrap: anywhere;
+}
+
+/* The setup's sheet. */
+.setup {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-medium);
+}
+
+.setupList {
+	margin: 0;
+	padding-inline-start: 1.25em;
+	line-height: 1.45;
+}
+
+.setupActs {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--semantic-dimension-space-gap-small);
+}
+
+@media (width < 48rem) {
+	.setupActs > .touch {
+		flex: 1;
+		min-block-size: var(--semantic-dimension-size-x-large);
+	}
+}
