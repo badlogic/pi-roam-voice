@@ -112,6 +112,11 @@ export class BargeInDetector {
 		return taken;
 	}
 
+	discardInput(): void {
+		this.resetStreaming();
+		this.#micBufferSamples = 0;
+	}
+
 	resetStreaming(): void {
 		// What the stream sent is not sent again as the next trigger's preroll (repeated triggers on noise would
 		// otherwise send more than real time, which the room drops and finally closes the socket for).

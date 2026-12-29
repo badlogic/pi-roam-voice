@@ -14,7 +14,7 @@ voice mode is on, the conversation's prompt asks for short spoken answers.
 - **Talk.** Each pause sends what you said as your message. Talk over an answer to stop it; say "stop" (or "be
   quiet", "never mind") to stop the agent too.
 - **Tap the orb** while an answer is read to stop the reading; tap it again to turn voice mode off. The small
-  microphone beside it mutes you while keeping voice mode on.
+  microphone beside it mutes you while keeping voice mode on. Speech already sent to the room can still finish as a message after you mute.
 - **Your voice:** Your settings → Voice: the voice (a tap plays it), the language it speaks, the speed, and the pause before what you said is sent. These are your preferences:
   the same in every conversation and on every browser.
 - **On a phone:** the tap that turns voice mode on also unlocks the audio (iOS Safari plays audio only after a tap).

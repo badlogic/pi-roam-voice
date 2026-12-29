@@ -124,6 +124,24 @@ describe("the agent's echo", () => {
 		assert.equal(isEcho("Stay quiet", said), false);
 	});
 
+	it("cancels an unconfirmed trigger on mute but keeps the room's ordered finals", () => {
+		const interruption = new Interruption({
+			state: () => ({ busy: false, speaking: false, chatMode: false, agentName: undefined, said: () => [] }),
+			cutSpeech: assert.fail,
+			stopRun: assert.fail,
+			dropStream: assert.fail,
+			log: () => {},
+		});
+		interruption.speechStart();
+		interruption.speechStart();
+		assert.equal(interruption.final("Please keep").text, undefined);
+		interruption.trigger();
+		interruption.endInput();
+		assert.equal(interruption.pending, false);
+		assert.equal(interruption.final("the last words").text, "Please keep the last words");
+		assert.equal(interruption.reset().text, undefined);
+	});
+
 	it("drops an echo whose transcript arrives just after the speech ended, and one that overlapped it", () => {
 		let now = 0;
 		let speaking = true;

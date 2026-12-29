@@ -46,6 +46,15 @@ describe("voice barge-in detector", () => {
 		);
 	});
 
+	it("does not include audio from before mute in the next barge-in", () => {
+		const detector = new BargeInDetector(rate);
+		playing(detector, 1);
+		feed(detector, 3, () => noise(frame, 0.5), "speaking");
+		detector.discardInput();
+		const next = feed(detector, 20, () => noise(frame, 0.5), "speaking");
+		assert.equal(next?.preroll?.length, 5 * frame);
+	});
+
 	it("takes the playback's own echo for echo while speaking", () => {
 		const detector = new BargeInDetector(rate);
 		const end = playing(detector, 1);
