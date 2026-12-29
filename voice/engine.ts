@@ -33,6 +33,7 @@ import { type Watchable, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import type { Action, ConversationView } from "@earendil-works/pi-roam/v1/web";
 import { responses } from "./answers.ts";
 import { BargeInDetector, type BargeInPhase, Pcm16kResampler } from "./barge-in.ts";
+import { requestDuplex } from "./duplex.ts";
 import { ECHO_TAIL_MS, Interruption } from "./interruption.ts";
 import { SpeechPlayback } from "./playback.ts";
 import { bargeInPhase, echoCancellationFor } from "./policy.ts";
@@ -68,7 +69,7 @@ export type VoicePhase =
 	| "error";
 
 /** Where the voice room is: a single-use address of the person's room of the conversation, asked for at each connect. */
-export type VoiceRoom = { address: () => Promise<string> };
+export type VoiceRoom = { address: (onForbidden: () => void) => Promise<string> };
 
 /**
  * Calls `listener` with `watchable`'s value now and at each change, until the answer is called; the watch made through
@@ -211,6 +212,7 @@ export class VoiceEngine {
 	readonly #sendLog: ((batch: LogBatch) => Promise<void>) | undefined;
 	#running = false;
 	#micStream: MediaStream | undefined;
+	#restoreAudio: (() => void) | undefined;
 	/** Whether the microphone runs with the browser's echo canceller (off while the output is headphones). */
 	#echoCancellation = true;
 	/** The microphone being reopened for another output, so device changes reopen it one after another. */
@@ -392,6 +394,24 @@ export class VoiceEngine {
 		return this.#running;
 	}
 
+	readonly #releaseDuplex = () => {
+		this.#restoreAudio?.();
+		this.#restoreAudio = undefined;
+	};
+
+	#followTrack(stream: MediaStream): void {
+		const track = stream.getAudioTracks()[0];
+		if (!track || track.readyState !== "live" || track.muted || !track.enabled) this.#releaseDuplex();
+		track?.addEventListener("ended", this.#releaseDuplex);
+		track?.addEventListener("mute", this.#releaseDuplex);
+	}
+
+	#unfollowTrack(): void {
+		const track = this.#micStream?.getAudioTracks()[0];
+		track?.removeEventListener("ended", this.#releaseDuplex);
+		track?.removeEventListener("mute", this.#releaseDuplex);
+	}
+
 	/** The microphone is muted: this person stays in the room and hears it, but sends nothing. */
 	get muted(): boolean {
 		return this.#muted;
@@ -406,10 +426,14 @@ export class VoiceEngine {
 		this.#muted = muted;
 		this.#log(muted ? "microphone muted" : "microphone unmuted");
 		if (muted) {
+			this.#releaseDuplex();
 			this.#send({ type: "reset" });
 			this.#bargeInDetector.resetStreaming();
 			this.#forgetUtterances();
 			this.#userSpeaking = false;
+		} else if (this.#running && !document.hidden) {
+			const track = this.#micStream?.getAudioTracks()[0];
+			if (track?.readyState === "live" && track.enabled && !track.muted) this.#restoreAudio = requestDuplex();
 		}
 		this.#update();
 	}
@@ -420,7 +444,7 @@ export class VoiceEngine {
 	}
 
 	/** Starts listening; call from a user gesture (microphone permission, audio playback). */
-	async start(): Promise<void> {
+	async start({ duplex = false } = {}): Promise<void> {
 		if (this.#running) return;
 		this.#running = true;
 		this.error = undefined;
@@ -435,11 +459,13 @@ export class VoiceEngine {
 		addEventListener("pagehide", this.#onHide);
 		document.addEventListener("visibilitychange", this.#onHide);
 		try {
+			if (duplex && !document.hidden) this.#restoreAudio = requestDuplex();
 			// pibot's startRecognition, with the echo canceller; headphones turn it off right after (`#followOutput`).
 			this.#echoCancellation = true;
 			const micStream = await this.#openMicrophone(true);
 			this.#micStream = micStream;
 			if (!this.#running) return this.#release();
+			this.#followTrack(micStream);
 			const micAudioContext = new AudioContext();
 			this.#micAudioContext = micAudioContext;
 			this.#micSource = micAudioContext.createMediaStreamSource(micStream);
@@ -546,6 +572,8 @@ export class VoiceEngine {
 	}
 
 	#release(): void {
+		this.#unfollowTrack();
+		this.#releaseDuplex();
 		clearTimeout(this.#reconnect);
 		clearTimeout(this.#heardTimer);
 		clearTimeout(this.#errorTimer);
@@ -675,7 +703,11 @@ export class VoiceEngine {
 	}
 
 	#connect(): void {
-		void this.#room.address().then(
+		const duplex = this.#restoreAudio;
+		const onForbidden = () => {
+			if (duplex === this.#restoreAudio) this.#releaseDuplex();
+		};
+		void this.#room.address(onForbidden).then(
 			(address) => {
 				if (this.#running && this.#socket === undefined) this.#open(address);
 			},
@@ -716,6 +748,7 @@ export class VoiceEngine {
 			if (this.#socket !== socket || !this.#running) return;
 			this.#log(`socket closed: ${event.code} ${event.reason}`);
 			this.#socket = undefined;
+			if (event.code === 1008) this.#releaseDuplex();
 			this.#userSpeaking = false;
 			this.#forgetUtterances();
 			this.#bargeInDetector.resetStreaming();
@@ -1156,10 +1189,12 @@ export class VoiceEngine {
 			}
 			const source = context.createMediaStreamSource(stream);
 			source.connect(processor);
+			this.#unfollowTrack();
 			this.#micSource?.disconnect();
 			for (const track of this.#micStream?.getTracks() ?? []) track.stop();
 			this.#micSource = source;
 			this.#micStream = stream;
+			this.#followTrack(stream);
 			this.#echoCancellation = wanted;
 		});
 	}
