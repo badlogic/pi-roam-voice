@@ -34,6 +34,7 @@ import type { Action, ConversationView } from "@earendil-works/pi-roam/v1/web";
 import { responses } from "./answers.ts";
 import { BargeInDetector, type BargeInPhase, Pcm16kResampler } from "./barge-in.ts";
 import { ECHO_TAIL_MS, Interruption } from "./interruption.ts";
+import { available, HeadsetActivation, observeMicrophone } from "./microphone.ts";
 import { SpeechPlayback } from "./playback.ts";
 import { bargeInPhase, echoCancellationFor } from "./policy.ts";
 import {
@@ -288,6 +289,11 @@ export class VoiceEngine {
 	#me: string | undefined;
 	/** The microphone is muted (each start begins unmuted). */
 	#muted = false;
+	#deviceMuted = false;
+	#capture = 0;
+	#unobserve?: () => void;
+	readonly #activation = new HeadsetActivation();
+	#joining = false;
 	/** This person's pause before an utterance ends (seconds), sent to the room. */
 	#pause: number | undefined;
 	readonly #playback = new SpeechPlayback({
@@ -333,7 +339,8 @@ export class VoiceEngine {
 	#dropped = 0;
 	#logTimer: ReturnType<typeof setTimeout> | undefined;
 	#flushing = false;
-	readonly #onHide = (): void => {
+	readonly #onHide = (event: Event): void => {
+		if (!this.#joining || event.type === "pagehide") this.#cancelReturn();
 		if (document.visibilityState === "hidden") {
 			this.#flush();
 			return;
@@ -392,6 +399,94 @@ export class VoiceEngine {
 		return this.#running;
 	}
 
+	#cancelReturn() {
+		this.#activation.cancel();
+		if (this.#joining) {
+			this.#disconnectInput();
+			this.#update();
+		}
+	}
+
+	readonly #device = (muted: boolean) => {
+		if (!this.#running) return;
+		this.#cancelReturn();
+		if (muted) {
+			if (!this.#muted || this.#deviceMuted) {
+				this.setMuted(true);
+				this.#deviceMuted = true;
+			}
+			return;
+		}
+		const track = this.#micStream?.getAudioTracks()[0];
+		if (!this.#deviceMuted || !track || !this.#ready()) return;
+		this.#activation.pair(track, (valid) => {
+			if (!this.#ready() || !this.#deviceMuted || track !== this.#micStream?.getAudioTracks()[0])
+				return this.#activation.cancel();
+			this.#connectInput(() => valid() && track === this.#micStream?.getAudioTracks()[0]);
+		});
+	};
+
+	#ready() {
+		return this.#running && this.#micAudioContext?.state === "running" && this.#socket?.readyState === WebSocket.OPEN;
+	}
+
+	#disconnectInput() {
+		this.#joining = false;
+		const processor = this.#micProcessor;
+		this.#micProcessor = undefined;
+		if (processor) {
+			processor.onaudioprocess = null;
+			processor.disconnect();
+		}
+		this.#micSource?.disconnect();
+		this.#micSource = undefined;
+	}
+
+	#connectInput(authorized?: () => boolean) {
+		const context = this.#micAudioContext,
+			stream = this.#micStream;
+		if (!stream || !context) return;
+		this.#disconnectInput();
+		try {
+			const source = context.createMediaStreamSource(stream);
+			this.#micSource = source;
+			const processor = context.createScriptProcessor(1024, 1, 1);
+			this.#micProcessor = processor;
+			this.#joining = !!authorized;
+			processor.onaudioprocess = (event) => {
+				if (processor !== this.#micProcessor || !this.#running) return;
+				if (authorized) {
+					if (!this.#ready() || !authorized() || !available(this.#micStream?.getAudioTracks()[0])) {
+						this.#activation.cancel();
+						this.#disconnectInput();
+						this.#update();
+						return;
+					}
+					this.#joining = false;
+					authorized = undefined;
+					this.#activation.cancel();
+					this.#deviceMuted = false;
+					this.#muted = false;
+					this.#log("microphone unmuted");
+					this.#update();
+				}
+				if (this.#muted || processor !== this.#micProcessor || !available(this.#micStream?.getAudioTracks()[0]))
+					return;
+				const input = event.inputBuffer.getChannelData(0);
+				this.#microphone(input, event.inputBuffer.sampleRate);
+			};
+			source.connect(processor);
+			processor.connect(context.destination);
+			if (this.#joining) this.#update();
+		} catch (error) {
+			this.#fail(microphoneError(error));
+		}
+	}
+
+	get inputRequested() {
+		return !this.#muted || this.#joining;
+	}
+
 	/** The microphone is muted: this person stays in the room and hears it, but sends nothing. */
 	get muted(): boolean {
 		return this.#muted;
@@ -402,14 +497,35 @@ export class VoiceEngine {
 	 * unfinished utterance.
 	 */
 	setMuted(muted: boolean): void {
-		if (muted === this.#muted) return;
-		this.#muted = muted;
-		this.#log(muted ? "microphone muted" : "microphone unmuted");
+		if (!this.#running) return;
+		if (muted) {
+			this.#activation.cancel();
+			this.#deviceMuted = false;
+			this.#disconnectInput();
+			if (this.#muted) {
+				this.#update();
+				return;
+			}
+			this.#muted = true;
+			this.#log("microphone muted");
+		} else if (!this.#muted) return;
+
 		if (muted) {
 			this.#send({ type: "reset" });
 			this.#bargeInDetector.resetStreaming();
 			this.#forgetUtterances();
 			this.#userSpeaking = false;
+		} else {
+			const track = this.#micStream?.getAudioTracks()[0];
+			if (!available(track)) return;
+			if (!document.hidden && this.#micAudioContext?.state === "suspended") {
+				this.unblock();
+				return;
+			}
+			if (!this.#ready()) return;
+			this.#activation.cancel();
+			this.#connectInput(() => track === this.#micStream?.getAudioTracks()[0]);
+			return;
 		}
 		this.#update();
 	}
@@ -422,6 +538,7 @@ export class VoiceEngine {
 	/** Starts listening; call from a user gesture (microphone permission, audio playback). */
 	async start(): Promise<void> {
 		if (this.#running) return;
+		const capture = ++this.#capture;
 		this.#running = true;
 		this.error = undefined;
 		this.audioBlocked = false;
@@ -438,19 +555,16 @@ export class VoiceEngine {
 			// pibot's startRecognition, with the echo canceller; headphones turn it off right after (`#followOutput`).
 			this.#echoCancellation = true;
 			const micStream = await this.#openMicrophone(true);
+			if (!this.#running || capture !== this.#capture) {
+				for (const track of micStream.getTracks()) track.stop();
+				return;
+			}
 			this.#micStream = micStream;
-			if (!this.#running) return this.#release();
+			this.#unobserve = observeMicrophone(this.#device);
 			const micAudioContext = new AudioContext();
 			this.#micAudioContext = micAudioContext;
-			this.#micSource = micAudioContext.createMediaStreamSource(micStream);
-			const micProcessor = micAudioContext.createScriptProcessor(1024, 1, 1);
-			micProcessor.onaudioprocess = (event) => {
-				const input = event.inputBuffer.getChannelData(0);
-				this.#microphone(input, event.inputBuffer.sampleRate);
-			};
-			this.#micSource.connect(micProcessor);
-			micProcessor.connect(micAudioContext.destination);
-			this.#micProcessor = micProcessor;
+			if (!this.#muted) this.#connectInput();
+			if (!this.#running) return;
 			// The playback context only now, after the microphone opened, as p2 does: made before it, Android's and iOS's
 			// echo cancellation leave the agent's speech in the microphone (the output opens outside the call's audio
 			// mode). Still within the tap's activation where the permission was given before: unlocked now; else the
@@ -460,6 +574,7 @@ export class VoiceEngine {
 			// A suspended microphone context stops the microphone (its processor no longer runs).
 			micAudioContext.onstatechange = () => {
 				this.#log(`mic context ${this.#describe(micAudioContext)}`);
+				if (!isRunning(micAudioContext)) this.#cancelReturn();
 				this.#checkContext(micAudioContext);
 			};
 			// Where the sound goes (labels are readable once the microphone is allowed), now and on every change.
@@ -468,10 +583,10 @@ export class VoiceEngine {
 			navigator.mediaDevices.addEventListener("devicechange", this.#onDevices);
 			await this.#lockScreen();
 		} catch (error) {
-			this.#fail(microphoneError(error));
+			if (capture === this.#capture) this.#fail(microphoneError(error));
 			return;
 		}
-		if (!this.#running) return;
+		if (!this.#running || capture !== this.#capture) return;
 		this.rebind();
 		this.#connect();
 		this.#checkContext(this.#micAudioContext);
@@ -532,7 +647,11 @@ export class VoiceEngine {
 	/** Resumes blocked audio; call from a user gesture (a tap on the orb). */
 	unblock(): void {
 		this.#log("unblock tapped");
-		for (const context of [this.#playback.existingContext, this.#micAudioContext])
+		const mic = this.#micAudioContext;
+		const canResume =
+			!this.#muted ||
+			(!document.hidden && mic?.state === "suspended" && available(this.#micStream?.getAudioTracks()[0]));
+		for (const context of [this.#playback.existingContext, canResume ? mic : undefined])
 			void context
 				?.resume()
 				.catch(() => {})
@@ -546,6 +665,11 @@ export class VoiceEngine {
 	}
 
 	#release(): void {
+		this.#capture++;
+		this.#activation.cancel();
+		this.#unobserve?.();
+		this.#unobserve = undefined;
+		this.#deviceMuted = false;
 		clearTimeout(this.#reconnect);
 		clearTimeout(this.#heardTimer);
 		clearTimeout(this.#errorTimer);
@@ -556,10 +680,7 @@ export class VoiceEngine {
 		this.#socket = undefined;
 		this.#cancelSpeech("voice mode off");
 		this.#playback.close();
-		this.#micProcessor?.disconnect();
-		this.#micProcessor = undefined;
-		this.#micSource?.disconnect();
-		this.#micSource = undefined;
+		this.#disconnectInput();
 		for (const track of this.#micStream?.getTracks() ?? []) track.stop();
 		this.#micStream = undefined;
 		if (this.#micAudioContext) this.#micAudioContext.onstatechange = null;
@@ -645,6 +766,7 @@ export class VoiceEngine {
 			this.#update();
 			return;
 		}
+		if (context === this.#micAudioContext && this.#muted) return;
 		void this.#resume(context).then((running) => {
 			if (!running && this.#running) this.#blockAudio();
 		});
@@ -714,6 +836,7 @@ export class VoiceEngine {
 		};
 		socket.onclose = (event) => {
 			if (this.#socket !== socket || !this.#running) return;
+			this.#cancelReturn();
 			this.#log(`socket closed: ${event.code} ${event.reason}`);
 			this.#socket = undefined;
 			this.#userSpeaking = false;
@@ -1135,11 +1258,19 @@ export class VoiceEngine {
 	 * old one stops once it is replaced.
 	 */
 	#followOutput(): void {
+		const initial = this.#micProcessor;
+		const current = () =>
+			this.#running &&
+			!this.#muted &&
+			!document.hidden &&
+			initial === this.#micProcessor &&
+			available(this.#micStream?.getAudioTracks()[0]);
+		if (!current()) return;
 		this.#reopening = this.#reopening.then(async () => {
 			const wanted = await this.#echoCancellationWanted();
 			const context = this.#micAudioContext;
 			const processor = this.#micProcessor;
-			if (!this.#running || !context || !processor || wanted === this.#echoCancellation) return;
+			if (!current() || !context || !processor || wanted === this.#echoCancellation) return;
 			this.#log(
 				`output ${wanted ? "is a speaker" : "is headphones"}: microphone echo cancellation ${wanted ? "on" : "off"}`,
 			);
@@ -1150,7 +1281,7 @@ export class VoiceEngine {
 				this.#log(`microphone reopen failed: ${messageOf(error)}`);
 				return;
 			}
-			if (!this.#running || this.#micAudioContext !== context || this.#micProcessor !== processor) {
+			if (!current() || this.#micAudioContext !== context || this.#micProcessor !== processor) {
 				for (const track of stream.getTracks()) track.stop();
 				return;
 			}

@@ -280,13 +280,13 @@ function VoiceControl({
 		<span className={styles.control} data-voice={on ? phase : ready ? "off" : setup?.state}>
 			{on ? (
 				<IconButton
-					aria-label={engine.muted ? t("unmute") : t("mute")}
+					aria-label={engine.inputRequested ? t("mute") : t("unmute")}
 					aria-pressed={engine.muted}
 					className={styles.mute}
 					data-voice-mute={engine.muted ? "on" : "off"}
 					density="default"
 					hierarchy="tertiary"
-					onClick={() => engine.setMuted(!engine.muted)}
+					onClick={() => engine.setMuted(engine.inputRequested)}
 				>
 					{engine.muted ? <MicOffIcon /> : <MicIcon />}
 				</IconButton>

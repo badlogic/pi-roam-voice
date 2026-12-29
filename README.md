@@ -17,6 +17,7 @@ voice mode is on, the conversation's prompt asks for short spoken answers.
   microphone beside it mutes you while keeping voice mode on.
 - **Your voice:** Your settings → Voice: the voice (a tap plays it), the language it speaks, the speed, and the pause before what you said is sent. These are your preferences:
   the same in every conversation and on every browser.
+- **Headset mute:** Where the browser exposes microphone controls, the headset can mute and unmute Voice. If you mute with the on-screen button, use that button to unmute.
 - **On a phone:** the tap that turns voice mode on also unlocks the audio (iOS Safari plays audio only after a tap).
   The screen stays on while voice mode runs, where the browser can keep it on. If the browser holds the audio back
   (after a locked screen, or after you come back to a conversation whose voice mode was on), the line says so and the
