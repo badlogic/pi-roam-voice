@@ -13,7 +13,14 @@
 // (`VoiceMode`, on the session's worker).
 
 import { IconButton, Tooltip } from "@earendil-works/elanor-react";
-import { type Context, reportError, type SessionId } from "@earendil-works/pi-roam/v1";
+import {
+	type Context,
+	contribute,
+	type FacetHost,
+	type PiRoamPrincipal,
+	reportError,
+	type SessionId,
+} from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
 import { type Action, type Held, useAction, useHeld, useMessages, useSheet } from "@earendil-works/pi-roam/v1/web";
@@ -29,10 +36,11 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { resolved } from "./choice.ts";
-import { PausePreference, VoiceMode, VoicePreference, VoiceService, type Voices } from "./contract.ts";
+import { PausePreference, VoiceActivity, VoiceMode, VoicePreference, VoiceService, type Voices } from "./contract.ts";
 import { MicIcon, MicOffIcon } from "./icons.tsx";
 import { messages } from "./messages.ts";
 import { sendLog } from "./page-fetch.ts";
+import { voicePlugin } from "./plugin.ts";
 import { microphoneError, type VoiceChat, VoiceEngine, type VoicePhase } from "./voice/engine.ts";
 import styles from "./voice.module.css";
 import { SetupSheet, tapOf, useSetupText } from "./voice-setup.tsx";
@@ -98,6 +106,30 @@ export function VoiceStatus({ where }: ComposerButtonProps) {
 
 /** Every engine made in this page, by conversation (several composers may show one). */
 const all = new Map<string, Set<VoiceEngine>>();
+
+/** A page can show several conversations, and the orb can show only one speaker at a time. */
+export function contributeVoiceActivity(host: FacetHost<PiRoamPrincipal>): void {
+	const page = voicePlugin.id("page");
+	host.serve(VoiceActivity, { compose: (table) => table.find((entry) => entry.type === page)?.value });
+	contribute(host, page, (self) => {
+		const activity = self.writable<VoiceActivity>({ userSpeaking: false, agentSpeaking: false });
+		self.contribute(VoiceActivity, activity);
+		const update = () => {
+			const engines = [...all.values()].flatMap((group) => [...group]);
+			const userSpeaking = engines.some((engine) => engine.userSpeaking);
+			const agentSpeaking = engines.some((engine) => engine.phase === "speaking");
+			if (userSpeaking !== activity.value.userSpeaking || agentSpeaking !== activity.value.agentSpeaking)
+				activity.set({ userSpeaking, agentSpeaking });
+		};
+		self.open(
+			async () => {
+				update();
+				return live.subscribe(update);
+			},
+			(stop) => stop(),
+		);
+	});
+}
 
 /** Whether another engine of conversation `key` runs: its microphone would hear the same answers. */
 function othersRunning(key: string, engine: VoiceEngine): boolean {

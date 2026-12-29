@@ -118,6 +118,13 @@ sed -n 's/^VOICE_TOKEN=//p' .env | curl -fsS --data-binary @- "https://<your pi>
 
 Open a session, tap the microphone beside Send, and allow the microphone. Pick your voice in Your settings → Voice.
 
+## Voice activity
+
+A web plugin can read `useRegistry(VoiceActivity)` (`useRegistry` from `@earendil-works/pi-roam/v1/web`,
+`VoiceActivity` from `badlogic-voice/contract`). On this page, `userSpeaking` follows speech detection while
+unmuted and `agentSpeaking` follows the open playback stream, including buffering, until it drains or is stopped.
+Both can be true. Treat `undefined` (plugin unavailable) as idle.
+
 ## Design
 
 - **Its own speech server is a process of the Pi's server** (`own-process.ts`), never of a session's worker, held from the

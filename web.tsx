@@ -12,10 +12,11 @@ import { MicIcon } from "./icons.tsx";
 import { messages } from "./messages.ts";
 import { voicePlugin } from "./plugin.ts";
 import { SETTINGS_READ, SpeechSettings } from "./speech-settings.tsx";
-import { VoiceButton, VoiceStatus } from "./voice-button.tsx";
+import { contributeVoiceActivity, VoiceButton, VoiceStatus } from "./voice-button.tsx";
 import { VoiceSection } from "./voice-settings.tsx";
 
-export default defineFacet((_host, self) => {
+export default defineFacet((host, self) => {
+	contributeVoiceActivity(host);
 	composerPart(self, { slot: "controls", part: voicePlugin.id("mic"), component: VoiceButton });
 	composerPart(self, { slot: "below", part: voicePlugin.id("status"), component: VoiceStatus });
 	preferenceSection(self, {

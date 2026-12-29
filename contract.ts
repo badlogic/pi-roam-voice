@@ -38,6 +38,10 @@ import { ConversationKey, toolSwitches } from "@earendil-works/pi-roam/v1/harnes
 import { messages } from "./messages.ts";
 import { voicePlugin } from "./plugin.ts";
 
+/** On this page, across conversations. The two can overlap when the person talks over an answer. */
+export type VoiceActivity = { readonly userSpeaking: boolean; readonly agentSpeaking: boolean };
+export const VoiceActivity = voicePlugin.registry<VoiceActivity, VoiceActivity | undefined>("activity", { version: 1 });
+
 /** A speech service's address (`https://voice.example.com`). */
 export const SpeechUrl = str({ min: 1, max: 500, pattern: "^https?://[^\\s/]+(/[^\\s]*)?$" });
 

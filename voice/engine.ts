@@ -392,6 +392,11 @@ export class VoiceEngine {
 		return this.#running;
 	}
 
+	/** The room hears this person, even if the agent is speaking too. */
+	get userSpeaking(): boolean {
+		return this.#userSpeaking && !this.#muted;
+	}
+
 	/** The microphone is muted: this person stays in the room and hears it, but sends nothing. */
 	get muted(): boolean {
 		return this.#muted;
