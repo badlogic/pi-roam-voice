@@ -13,7 +13,7 @@
 // (`VoiceMode`, on the session's worker).
 
 import { IconButton, Tooltip } from "@earendil-works/elanor-react";
-import { type Context, reportError, type SessionId } from "@earendil-works/pi-roam/v1";
+import { type Context, isChordError, reportError, type SessionId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
 import { type Action, type Held, useAction, useHeld, useMessages, useSheet } from "@earendil-works/pi-roam/v1/web";
@@ -259,7 +259,7 @@ function VoiceControl({
 			remembered.add(key);
 			refused.delete(key);
 			stopOthers(key, engine);
-			void engine.start();
+			void engine.start({ duplex: true });
 		}
 	};
 	const phase = engine.phase;
@@ -280,13 +280,13 @@ function VoiceControl({
 		<span className={styles.control} data-voice={on ? phase : ready ? "off" : setup?.state}>
 			{on ? (
 				<IconButton
-					aria-label={engine.muted ? t("unmute") : t("mute")}
+					aria-label={engine.inputRequested ? t("mute") : t("unmute")}
 					aria-pressed={engine.muted}
 					className={styles.mute}
 					data-voice-mute={engine.muted ? "on" : "off"}
 					density="default"
 					hierarchy="tertiary"
-					onClick={() => engine.setMuted(!engine.muted)}
+					onClick={() => engine.setMuted(engine.inputRequested)}
 				>
 					{engine.muted ? <MicOffIcon /> : <MicIcon />}
 				</IconButton>
@@ -384,11 +384,14 @@ function useVoiceEngine({
 		() =>
 			new VoiceEngine(
 				{
-					address: async () => {
+					address: async (onForbidden) => {
 						const service = now.current.serviceHeld;
 						if (service === undefined) throw new Error("the speech service isn't reachable yet");
 						const answer = await callValue(now.current.ask, (ctx) =>
-							service.plain.roomUrl({ session, conversation }, ctx),
+							service.plain.roomUrl({ session, conversation }, ctx).catch((error: unknown) => {
+								if (isChordError(error, "forbidden")) onForbidden();
+								throw error;
+							}),
 						);
 						return answer.url;
 					},
