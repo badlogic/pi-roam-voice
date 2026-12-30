@@ -177,8 +177,10 @@ export class SpeechPlayback {
 		const was = this.speaking;
 		this.#interruptTtsOnly();
 		this.#deps.onSpeakingChange(false);
-		this.#deps.setMicInputBlockedUntil(Date.now() + 500);
-		if (was) this.#deps.log(`TTS cancelled: ${reason}`);
+		if (was) {
+			this.#deps.setMicInputBlockedUntil(Date.now() + 500);
+			this.#deps.log(`TTS cancelled: ${reason}`);
+		}
 	}
 
 	cancelSpeechForBargeIn(): void {

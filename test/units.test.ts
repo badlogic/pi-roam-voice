@@ -11,6 +11,7 @@ import { executableName } from "../own-process.ts";
 import { setupOf, voicesOf, whereOf } from "../speech.ts";
 import { microphoneError } from "../voice/engine.ts";
 import { Interruption, isEcho } from "../voice/interruption.ts";
+import { SpeechPlayback } from "../voice/playback.ts";
 import { setVoice, VOICE_PROMPT, voicePrompt, voiceSection } from "../worker.ts";
 import { FAKE_VOICES } from "./fake-speech.ts";
 
@@ -110,6 +111,29 @@ describe("the agent's echo", () => {
 		"Okay, I'll stay quiet until there's news.",
 		"The voice subagent is still publishing. I'll tell you when the voice subagent's report comes.",
 	];
+
+	it("leaves the microphone deadline alone when there is no speech to cancel", () => {
+		let blockedUntil = 0;
+		const playback = new SpeechPlayback({
+			setMicInputBlockedUntil: (time) => {
+				blockedUntil = time;
+			},
+			log: () => {},
+			onSpeakingChange: () => {},
+			onPlaybackAudio: () => {},
+			onLevel: () => {},
+			onStalled: () => {},
+			onContextState: () => {},
+		});
+		playback.cancelSpeech("new message");
+		assert.equal(blockedUntil, 0);
+		const tail = Date.now() + 100;
+		blockedUntil = tail;
+		playback.cancelSpeech("new message");
+		assert.equal(blockedUntil, tail);
+		playback.cancelSpeechForBargeIn();
+		assert.equal(blockedUntil, 0);
+	});
 
 	it("takes the agent's speech heard back for its echo, as recognition hears it", () => {
 		assert.ok(isEcho("Okay, I'll stay quiet until there's news.", said));
