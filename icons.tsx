@@ -28,3 +28,12 @@ function Mic({ muted }: { readonly muted: boolean }) {
 		</svg>
 	);
 }
+
+/** Play; while it plays, stop. */
+export function PlayIcon({ playing }: { readonly playing: boolean }) {
+	return (
+		<svg aria-hidden="true" fill="currentColor" height="1.25em" viewBox="0 0 24 24" width="1.25em">
+			{playing ? <rect height="12" rx="1.5" width="12" x="6" y="6" /> : <path d="M8 5.5v13l10.5-6.5z" />}
+		</svg>
+	);
+}

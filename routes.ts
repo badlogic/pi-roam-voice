@@ -4,6 +4,8 @@
 //                                                   (the Voice section of their settings), kept per voice and text
 //   POST <LOG_PATH>  { client, events: [{ t, message }] }  the page's voice diagnostics, one `[badlogic.voice …]`
 //                                                   line each in the server's log (a phone's console is out of reach)
+//   POST <TRANSCRIPT_PATH>  a WAV file: { text }, what it says (the page fills it in for a voice made of a recording)
+//   POST <VOICE_PATH>  { name, text, audio }  a voice for this Pi, of a recording: { voice }; who manages it only
 //   POST <TOKEN_PATH>/<nonce>  the token as the body: a token drop (`SpeechKind.tokenDrop`), single use, 5 minutes;
 //                                                   public: the nonce is the capability
 
@@ -17,9 +19,31 @@ import {
 	type PiRoamPrincipal,
 } from "@earendil-works/pi-roam/v1";
 import { Http, type HttpRequest, type HttpResponse } from "@earendil-works/pi-roam/v1/server";
-import { Language, LOG_PATH, SAMPLE_PATH, SAMPLE_TEXT, SpeechToken, TOKEN_PATH, VoiceId } from "./contract.ts";
+import {
+	Language,
+	LOG_PATH,
+	MAX_RECORDING_BYTES,
+	SAMPLE_PATH,
+	SAMPLE_TEXT,
+	SpeechToken,
+	TOKEN_PATH,
+	TRANSCRIPT_PATH,
+	VOICE_PATH,
+	VoiceId,
+} from "./contract.ts";
 import { voicePlugin } from "./plugin.ts";
-import { ServiceState, type SpeechAddress, storeToken, takeDrop, usableSpeech, withToken } from "./speech.ts";
+import {
+	makeVoice,
+	managedBy,
+	ServiceState,
+	type SpeechAddress,
+	SpeechRefusal,
+	storeToken,
+	takeDrop,
+	transcriptOf,
+	usableSpeech,
+	withToken,
+} from "./speech.ts";
 
 /** The voice and speed of a sample. */
 const SampleVoice = obj({ voice: VoiceId, speed: num({ min: 0.5, max: 2 }) });
@@ -39,6 +63,8 @@ export function serveRoutes(host: FacetHost<PiRoamPrincipal>): void {
 			routes: {
 				[`GET ${SAMPLE_PATH}`]: { handler: (request, ctx) => sample(request, ctx, kept) },
 				[`POST ${LOG_PATH}`]: { handler: (request, ctx) => log(request, ctx) },
+				[`POST ${TRANSCRIPT_PATH}`]: { handler: (request, ctx) => transcript(request, ctx) },
+				[`POST ${VOICE_PATH}`]: { handler: (request, ctx) => voice(request, ctx) },
 				[`POST ${TOKEN_PATH}/:nonce`]: { handler: (request, ctx) => drop(request, ctx), public: true },
 			},
 		});
@@ -99,6 +125,51 @@ export async function synthesize(
 		signal: AbortSignal.timeout(30_000),
 	});
 	return reply.ok ? new Uint8Array(await reply.arrayBuffer()) : undefined;
+}
+
+/** What a request about a recording is answered when it fails: the speech server's words for what the person can mend. */
+function refusal(error: unknown): HttpResponse {
+	if (!(error instanceof SpeechRefusal)) throw error;
+	return { kind: "json", value: { error: error.message }, status: error.status < 500 ? error.status : 502 };
+}
+
+/** What a recording says, for who manages the speech service; it is kept nowhere. */
+async function transcript(request: HttpRequest, ctx: Ctx): Promise<HttpResponse> {
+	if (!(await mayManage(ctx))) return { kind: "error", status: 403 };
+	const speech = await usableSpeech(ctx);
+	if (speech === undefined) return { kind: "error", status: 503, message: "No speech service" };
+	const chunks: Uint8Array[] = [];
+	for await (const chunk of request.body(MAX_RECORDING_BYTES)) chunks.push(chunk);
+	try {
+		const text = await transcriptOf(speech, Buffer.concat(chunks), ctx);
+		return { kind: "json", value: { text }, status: 200 };
+	} catch (error) {
+		return refusal(error);
+	}
+}
+
+/** Whether the caller manages the speech service. */
+const mayManage = (ctx: Ctx) =>
+	managedBy(ctx).then(
+		() => true,
+		() => false,
+	);
+
+/** Makes a voice of a recording, which speaks from then on. */
+async function voice(request: HttpRequest, ctx: Ctx): Promise<HttpResponse> {
+	if (!(await mayManage(ctx))) return { kind: "error", status: 403 };
+	const body = (await request.json(MAX_RECORDING_BYTES)) as { [key in "name" | "text" | "audio"]?: unknown } | null;
+	const { name, text, audio } = body ?? {};
+	if (typeof name !== "string" || typeof text !== "string" || typeof audio !== "string")
+		return { kind: "error", status: 400, message: "Expected { name, text, audio }" };
+	const speech = await usableSpeech(ctx);
+	if (speech === undefined) return { kind: "error", status: 503, message: "No speech service" };
+	try {
+		const id = await makeVoice(speech, { name, text, audio }, ctx);
+		return { kind: "json", value: { voice: id }, status: 200 };
+	} catch (error) {
+		return refusal(error);
+	}
 }
 
 /** The page's voice log: each event a line of the server's log, named by the person and the page's client id. */

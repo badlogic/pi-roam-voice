@@ -3,9 +3,10 @@
 The plugin and its speech server are under the [MIT licence](LICENSE). It covers none of what follows, which keeps its own
 licences.
 
-The plugin's own speech server (`bin/pi-speech-*`, source in `speech/`) uses the models and software below. The two
-large models are not part of this package: the server downloads them from Hugging Face, unchanged, when somebody chooses
-"On this machine". It converts them only in memory (most of the voice model to 8 bits, on processors fast at that).
+The plugin's own speech server (`bin/pi-speech-*`, source in `speech/`) uses the models and software below. The large
+models are not part of this package: the server downloads them from Hugging Face, Supertonic and Parakeet when somebody
+chooses "On this machine", Qwen3-TTS only when an admin downloads it. It converts them only in memory (most of
+Supertonic to 8 bits, on processors fast at that).
 
 ## Supertonic 3: the voices
 
@@ -24,6 +25,23 @@ law; to harm or exploit minors or others; to spread falsehoods meant to harm; to
 without their consent; to discriminate; to decide automatically about somebody's rights; to give medical advice or
 interpret medical results; for law enforcement, justice, immigration or asylum; and not to publish what it says without
 saying that a machine made it. The licence's own words count, not this summary.
+
+## Qwen3-TTS 1.7B Base: the voices of Qwen
+
+"[Qwen3-TTS-12Hz-1.7B-Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base)" by the Qwen team, © 2026 Alibaba Cloud, under
+the Apache License 2.0, whole in [licenses/qwen3-tts-Apache-2.0.txt](licenses/qwen3-tts-Apache-2.0.txt). **Changed:** its weights
+rounded, most of them to 4 bits, and stored in a format of `speech/crates/qwen`'s, from Qwen's commit
+`fd4b254389122332181a7c3db7f27e918eec64e3`; taken from
+[badlogicgames/Qwen3-TTS-12Hz-1.7B-Base-CPU-Q4](https://huggingface.co/badlogicgames/Qwen3-TTS-12Hz-1.7B-Base-CPU-Q4), commit
+`b571cb302ab28e79dc6caf120653bcc3862066e6`, whose NOTICE says it too. It comes as it is, without warranties. Neither the Qwen
+team nor Alibaba Cloud endorses this plugin. It speaks as somebody in a recording: use your own voice, or one whose owner
+agreed, and say that a machine speaks where its speech is published.
+
+## Pipi: a voice for Qwen
+
+The voice "Pipi" (`speech/crates/server/assets/voices/pipi-de.json` and `pipi-en.json`, inside the executables) was made by Mario Zechner with
+[ElevenLabs](https://elevenlabs.io), and is shared by him. The file holds what Qwen3-TTS needs of ten seconds of it in German
+and ten in English, and the words said in them, not the recordings.
 
 ## Parakeet TDT 0.6B v3: speech to text
 
