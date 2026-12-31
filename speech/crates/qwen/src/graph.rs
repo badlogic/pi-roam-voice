@@ -6,8 +6,6 @@ use crate::{
 };
 #[cfg(target_arch = "x86_64")]
 mod decode;
-mod residual;
-pub(crate) use residual::Residual;
 use serde_json::Value;
 use std::io::{self, Read, Write};
 
@@ -46,7 +44,6 @@ struct Layer {
     down: Mat,
 }
 pub struct Stack {
-    pub(crate) residual: Option<Box<[Residual]>>,
     layers: Vec<Layer>,
     norm: Vec<f32>,
     eps: f32,
@@ -234,7 +231,6 @@ impl Stack {
             .map(|i| base.powf(-(2. * i as f32) / d as f32))
             .collect();
         Self {
-            residual: None,
             layers,
             norm,
             eps,
@@ -474,22 +470,6 @@ impl Stack {
         &self,
         p: &Pool,
         items: &mut [(&mut Cache, usize)],
-        x: Vec<f32>,
-        last_only: bool,
-        stop: &dyn Fn() -> bool,
-    ) -> Vec<f32> {
-        // Dispatch once per stack, not per projection. The common path
-        // compiles without adapter accesses in its layer loop.
-        if self.residual.is_some() {
-            self.project::<true>(p, items, x, last_only, stop)
-        } else {
-            self.project::<false>(p, items, x, last_only, stop)
-        }
-    }
-    fn project<const RESIDUAL: bool>(
-        &self,
-        p: &Pool,
-        items: &mut [(&mut Cache, usize)],
         mut x: Vec<f32>,
         last_only: bool,
         stop: &dyn Fn() -> bool,
@@ -526,9 +506,6 @@ impl Stack {
             let a = prenorm(p, &x, &l.pre, &l.pre_bias, self.eps);
             mark(0);
             let mut qkv = l.qkv.mul(p, &a);
-            if RESIDUAL {
-                self.residual.as_ref().unwrap()[i].qkv(p, &a, &mut qkv);
-            }
             mark(1);
             let pitch = (self.heads + 2 * self.kv) * self.d;
             // The final layer needs K and V for every position but only
@@ -561,10 +538,7 @@ impl Stack {
                 x.truncate(self.dim)
             }
             mark(2);
-            let mut y = l.o.mul(p, &att);
-            if RESIDUAL {
-                self.residual.as_ref().unwrap()[i].o(p, &att, &mut y);
-            }
+            let y = l.o.mul(p, &att);
             mark(3);
             add(p, &mut x, &y, &l.attn_scale);
             mark(4);

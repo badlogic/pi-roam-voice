@@ -115,7 +115,6 @@ pub enum Layout {
     Full,
     Stream,
     Cacheable,
-    Tail4,
 }
 impl Layout {
     pub fn parse(name: &str) -> Self {
@@ -142,9 +141,6 @@ fn plus(a: &mut [f32], b: &[f32]) {
     }
 }
 impl Model {
-    pub(crate) fn archive_bytes(&self) -> &[u8] {
-        &self.base.map[..]
-    }
     pub fn load(p: &Pool, path: &Path, prec: Prec, cp_prec: Prec, student: Option<&Path>) -> Self {
         let cfg: Value =
             serde_json::from_slice(&fs::read(path.join("config.json")).unwrap()).unwrap();
@@ -451,14 +447,6 @@ impl Model {
             pending_text = x.split_off(start + len);
             plus(&mut x[start..], &codes[..len]);
             codes.split_off(len)
-        } else if matches!(layout, Layout::Tail4) {
-            // Exactly one initial BOS. R-4 real frames precede the request,
-            // then its EOS and four real frames. The last one predicts step 0.
-            assert!(v.codes.len() >= 4);
-            let mut reference = self.reference(v, &pad);
-            let held = reference.split_off(reference.len() - 4 * d);
-            x.extend(reference);
-            held
         } else if matches!(layout, Layout::Cacheable) {
             // CACHE_LAYOUT.md: cache the initial BOS and the entire reference,
             // including its text-pad track. Restart with another BOS only after
@@ -504,43 +492,21 @@ impl Model {
         let d = self.talk.dim;
         let (mut joined, pad) = self.prefix(p, v, false, style);
         let header = joined.len() / d - self.tok.encode(&v.text).len();
-        let tail4 = prompt.remaining.len() == 4 * d;
-        let r = if tail4 {
-            v.codes.len() - 4
-        } else {
-            v.codes.len()
-        };
+        joined.extend(self.reference(v, &pad));
+        let boundary = joined.len() / d;
+        assert_eq!(prompt.prefix.pos, boundary);
+        joined.extend(self.input(p, text, false));
         let mut bos = self.code(
             0,
             crate::graph::num(&self.config["talker_config"], "codec_bos_id"),
         );
         plus(&mut bos, &pad);
-        joined.extend_from_slice(&bos);
-        for frame in &v.codes[..r] {
-            let mut row = self.embed(frame);
-            plus(&mut row, &pad);
-            joined.extend(row);
-        }
-        let boundary = joined.len() / d;
-        assert_eq!(prompt.prefix.pos, boundary);
-        joined.extend(self.input(p, text, false));
-        if tail4 {
-            for frame in &v.codes[r..] {
-                let mut row = self.embed(frame);
-                plus(&mut row, &pad);
-                joined.extend(row);
-            }
-        } else {
-            joined.extend(bos);
-        }
+        joined.extend(bos);
         let mut cache = prompt.prefix.clone();
         let (x, trailing) = self.prepare_text(p, prompt, text, &mut cache);
         assert!(trailing.is_empty());
         assert_eq!(x, joined[d * boundary..]);
         let rows = x.len() / d;
-        if tail4 {
-            assert_eq!(rows, self.tok.encode(text).len() + 5);
-        }
         let cached = self.talk.forward(p, &mut cache, x);
         let complete = self.talk.forward(p, &mut Cache::default(), joined);
         let err = cached

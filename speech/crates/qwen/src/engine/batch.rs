@@ -187,7 +187,6 @@ impl Engine {
             self.tokens(text)?;
         }
         let _guard = cores::bind_group(&self.lead);
-        self.select_layout(voice.prebaked)?;
         // Later pieces store 16 codec IDs per frame, not PCM. This needs one
         // decoder state and defers decoding secondary pieces until their turn.
         let mut state = None;

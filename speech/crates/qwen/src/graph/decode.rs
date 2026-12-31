@@ -278,7 +278,6 @@ mod tests {
         };
         let q4 = |k, n| Mat::pack(&pool, k, &data(k * n), vec![], Prec::Q4);
         let stack = Stack {
-            residual: None,
             layers: vec![Layer {
                 pre: vec![1.; 1024],
                 post: vec![1.; 1024],

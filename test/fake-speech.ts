@@ -102,7 +102,6 @@ export async function fakeSpeech(token: string): Promise<FakeSpeech> {
 		models: READY as unknown,
 		qwen: "missing",
 		supertonic: "ready",
-		faster: false,
 	};
 	/** Its body. */
 	const bodyOf = async (request: IncomingMessage) => {
@@ -140,8 +139,6 @@ export async function fakeSpeech(token: string): Promise<FakeSpeech> {
 			}
 			if (request.url === "/models/qwen/download") told.qwen = "checking";
 			if (request.url === "/models/qwen/accept") told.qwen = "ready";
-			if (request.url === "/models/qwen/faster")
-				told.faster = (JSON.parse((await bodyOf(request)).toString("utf8")) as { on: boolean }).on;
 			if (request.method === "DELETE")
 				told[request.url.slice("/models/".length) as "qwen" | "supertonic"] = "missing";
 			json({});
@@ -175,7 +172,7 @@ export async function fakeSpeech(token: string): Promise<FakeSpeech> {
 			const parts = {
 				parakeet: part("ready"),
 				supertonic: part(told.supertonic),
-				qwen: { ...part(told.qwen), faster: { ...part("ready"), on: told.faster } },
+				qwen: part(told.qwen),
 			};
 			json(told.models === READY ? { ...READY, parts } : told.models);
 			return;

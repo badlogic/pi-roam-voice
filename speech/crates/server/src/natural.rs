@@ -64,57 +64,11 @@ const FILES: &[ModelFile] = &[
     file!("model.qwen", 1798490240, "2356186c5159c0b9890e57c39ced4208ae182e43c998641fb586ec1ec005f60e"),
 ];
 
-/// What begins an answer sooner (`Faster`), downloaded only where somebody wants that: 18 MB more beside the model.
-const FASTER: ModelFile = ModelFile {
-    path: engine::PREBAKED_FILE, size: engine::PREBAKED_BYTES as u64, sha256: engine::PREBAKED_SHA256,
-    url: "https://github.com/badlogic/pi-roam-voice/releases/download/v0.4.0/prebaked.qwen",
-};
-
-/// Whether voices are to begin sooner, on this machine: most of what the model reads of a voice before each answer is read
-/// once. It then says a few more words wrong, so it is off until somebody wants it. Kept as an empty file beside the model.
-#[derive(Clone)]
-pub struct Faster(PathBuf);
-
-impl Faster {
-    pub fn new(dir: &Path) -> Self {
-        Faster(dir.to_path_buf())
-    }
-
-    pub fn wanted(&self) -> bool {
-        self.0.join("faster").exists()
-    }
-
-    pub fn want(&self, on: bool) -> Result<()> {
-        let mark = self.0.join("faster");
-        if on {
-            return private_file(&mark, b"");
-        }
-        match fs::remove_file(mark) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => bail!("no longer beginning sooner: {error}"),
-            _ => Ok(()),
-        }
-    }
-
-    /// Wanted, and its file is there: only a checked download has this name.
-    fn ready(&self) -> bool {
-        self.wanted() && fs::metadata(self.0.join(FASTER.path)).is_ok_and(|file| file.len() == FASTER.size)
-    }
-}
-
-pub fn faster_files() -> Vec<&'static ModelFile> {
-    const ALONE: &[ModelFile] = &[FASTER];
-    from_source(ALONE)
-}
-
 /// `FILES`; from `VOICE_QWEN_SOURCE` instead, an address with the same files, where somebody set it: a copy nearer by, or
 /// a test's. What comes is checked all the same.
 pub fn files() -> Vec<&'static ModelFile> {
-    from_source(FILES)
-}
-
-fn from_source(files: &'static [ModelFile]) -> Vec<&'static ModelFile> {
     let source = std::env::var("VOICE_QWEN_SOURCE").unwrap_or_default();
-    files
+    FILES
         .iter()
         .map(|file| match source.trim_end_matches('/') {
             "" => file,
@@ -242,9 +196,8 @@ pub struct Qwen {
     voices: Voices,
     /// What of a voice can be made again.
     cache: PathBuf,
-    faster: Faster,
-    /// The voices made ready, by id, language, whether they begin sooner and their file, the last used last.
-    ready: Vec<((String, String, bool, u64), Voice)>,
+    /// The voices made ready, by id, language and their file, the last used last.
+    ready: Vec<((String, String, u64), Voice)>,
 }
 
 /// How many voices stay ready, each in one language: some 40 MB each.
@@ -263,7 +216,7 @@ fn forget_ready(cache: &Path) {
     }
 }
 
-/// Keeps what was made ready last: 20 to 50 MB each.
+/// Keeps what was made ready last: some 20 MB each.
 fn prune(cache: &Path) {
     let mut all: Vec<_> =
         fs::read_dir(cache).into_iter().flatten().flatten().filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path()))).collect();
@@ -286,7 +239,7 @@ impl Qwen {
     pub fn load(dir: &Path, voices: Voices) -> Result<Self> {
         let cache = dir.join(CACHE);
         private_folder(&cache)?;
-        Ok(Qwen { engine: Engine::load(dir, None).map_err(engine_error)?, voices, cache, faster: Faster::new(dir), ready: vec![] })
+        Ok(Qwen { engine: Engine::load(dir, None).map_err(engine_error)?, voices, cache, ready: vec![] })
     }
 }
 
@@ -295,22 +248,13 @@ impl Natural for Qwen {
         let file = self.voices.file(voice)?;
         // Its file may be another one since: a better recording.
         let hash = std::hash::BuildHasher::hash_one(&std::hash::BuildHasherDefault::<std::hash::DefaultHasher>::default(), &file);
-        let mut key = (voice.to_string(), language.to_string(), self.faster.ready(), hash);
+        let key = (voice.to_string(), language.to_string(), hash);
         if let Some(at) = self.ready.iter().position(|(known, _)| *known == key) {
             let used = self.ready.remove(at);
             self.ready.push(used);
             return Ok(());
         }
-        let mut made = self.engine.voice_with_prebaked(&file, language, Some(&self.cache), key.2);
-        if key.2 {
-            if let Err(error) = &made {
-                // As ever then, rather than not at all.
-                eprintln!("speech: {NAME} doesn't begin sooner: {error}");
-                key.2 = false;
-                made = self.engine.voice(&file, language, Some(&self.cache));
-            }
-        }
-        let made = made.map_err(engine_error)?;
+        let made = self.engine.voice(&file, language, Some(&self.cache)).map_err(engine_error)?;
         prune(&self.cache);
         self.ready.push((key, made));
         if self.ready.len() > READY {
@@ -320,16 +264,7 @@ impl Natural for Qwen {
     }
 
     fn say(&mut self, voice: &str, language: &str, pieces: &[&str], heard: Duration, stop: &AtomicBool, sink: &mut dyn FnMut(usize, &[f32])) -> Result<()> {
-        // Begins sooner once it is made ready for that, which takes seconds the first time (`prepare`): until then as ever.
-        let known = |ready: &[((String, String, bool, u64), Voice)], sooner| ready.iter().position(|(key, _)| (key.0.as_str(), key.1.as_str(), key.2) == (voice, language, sooner));
-        let found = if self.faster.ready() { known(&self.ready, true).or_else(|| known(&self.ready, false)) } else { None };
-        match found {
-            Some(at) => {
-                let used = self.ready.remove(at);
-                self.ready.push(used);
-            }
-            None => self.prepare(voice, language)?,
-        }
+        self.prepare(voice, language)?;
         let Qwen { engine, ready, .. } = self;
         let (_, voice) = ready.last().context("a voice")?;
         let requests: Vec<(&str, u64, usize)> = pieces.iter().map(|text| (*text, SEED, most_frames(text))).collect();

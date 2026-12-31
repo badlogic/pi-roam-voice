@@ -513,7 +513,6 @@ export function serveSpeech(host: FacetHost<PiRoamPrincipal>): void {
 				},
 				measureQwen: (ctx) => change("/models/qwen/download", "POST", ctx),
 				acceptQwen: (ctx) => change("/models/qwen/accept", "POST", ctx),
-				faster: ({ on }, ctx) => change("/models/qwen/faster", "POST", ctx, { on }),
 				remove: async ({ parts }, ctx) => {
 					const speech = await managedBy(ctx);
 					const here = await isHere(ctx);

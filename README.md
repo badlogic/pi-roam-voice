@@ -108,9 +108,6 @@ server, its downloads and the end of speech, which stay in Global.
 - Two who listen to Qwen at once take turns, by a sentence or two short ones; who hears nothing yet comes first. 4 fast
   cores just keep up with two. When both answers begin in the same moment, the second starts after about 2 s, and pauses
   of 0.3 s (long sentences) to 1.7 s (short ones) in all fall into the first sentences. Supertonic never waits for Qwen.
-- **Faster start** (off): Qwen reads most of a voice once instead of before each answer. On that processor's 8 fast cores short
-  answers became audible after 0.18 s instead of 0.39 s; long sentences may start later, and there are a few more slips in
-  words (13 instead of 8 in 726). 18 MB more, once it is turned on; off again when Qwen is removed.
 - **Add a voice** for Qwen: **Record**, reading a short text aloud, or **Choose a file** the browser can play (WAV, MP3,
   M4A), 5 to 30 s; about 10 s is best. What is said is filled in, to correct. Kept are the words and what the model needs of
   the sound, never the recording, in the Pi's data folder (`badlogic.voice/voices`), readable by the Pi's user only; they
@@ -230,7 +227,7 @@ of depending on this plugin; where this plugin isn't there, there is no door.
 | `start.ts` | voice mode begun on the start page: how it goes over to the session the first words make |
 | `voice-setup.tsx` | what a tap on the microphone does before voice mode is set up |
 | `downloads.tsx`, `parts.ts` | the list of downloads |
-| `models.tsx` | the Speech service's page: the model, its voices, faster start, the end of speech |
+| `models.tsx` | the Speech service's page: the model, its voices, the end of speech |
 | `add-voice.tsx`, `capture.ts`, `recording.ts`, `read-aloud.ts` | adding a voice for Qwen |
 | `voice-settings.tsx` | the Voice section of the person's settings |
 | `licences.ts` | where the licences are read |

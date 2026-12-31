@@ -8,17 +8,11 @@ import { PARTS, type Part, PartState, type PartStates, SPEAKERS } from "./contra
 export const UNKNOWN: PartState = { state: "none", done: 0, total: 0, factor: 0, problem: null };
 export const NO_PARTS: PartStates = { parakeet: UNKNOWN, supertonic: UNKNOWN, qwen: UNKNOWN };
 
-/** Whether answers begin sooner: on once the file for it is there. */
-function fasterOf(on: boolean, state: unknown): NonNullable<PartState["faster"]> {
-	if (!on) return "off";
-	return state === "ready" ? "on" : state === "failed" ? "failed" : "downloading";
-}
-
 /** A part's report as `PartState`; `UNKNOWN` for another shape. */
 function partOf(answer: unknown): PartState {
-	const { state, done, total, error, speed, faster } = (answer ?? {}) as {
+	const { state, done, total, error, speed } = (answer ?? {}) as {
 		[key in "state" | "done" | "total" | "error"]?: unknown;
-	} & { speed?: { factor?: unknown } | null; faster?: { on?: unknown; state?: unknown } };
+	} & { speed?: { factor?: unknown } | null };
 	const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
 	const read = {
 		state: state as PartState["state"],
@@ -26,7 +20,6 @@ function partOf(answer: unknown): PartState {
 		total: number(total),
 		factor: number(speed?.factor),
 		problem: typeof error === "string" ? error : null,
-		...(typeof faster?.on === "boolean" ? { faster: fasterOf(faster.on, faster.state) } : {}),
 	};
 	return checkValue(PartState, read) === undefined ? read : UNKNOWN;
 }
@@ -48,12 +41,7 @@ export const isUsable = ({ parakeet, supertonic, qwen }: PartStates): boolean =>
 
 /** Whether a part is on its way. */
 export const isBusy = (parts: PartStates): boolean =>
-	PARTS.some(
-		(part) =>
-			parts[part].state === "downloading" ||
-			parts[part].state === "checking" ||
-			parts[part].faster === "downloading",
-	);
+	PARTS.some((part) => parts[part].state === "downloading" || parts[part].state === "checking");
 
 /** The parts that are there, or on their way. */
 export const presentIn = (parts: PartStates): Part[] =>

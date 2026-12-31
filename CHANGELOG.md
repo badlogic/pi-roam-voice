@@ -11,8 +11,6 @@
   the end; it comes with speech recognition, by itself where that is there already.
 - **Ten more voices for Qwen**, Female 1 to 5 and Male 1 to 5, each in German, English, Spanish, French, Italian, Portuguese,
   Russian, Japanese and Korean. The list shows one language at a time. The use restrictions of Supertonic's licence apply to them.
-- **Faster start** for Qwen, in Global's Settings → Speech service, off by default: short answers begin sooner, with a few more
-  slips in words. It downloads 18 MB once somebody turns it on.
 - **A place's own Speech service**: a project, a session or a game lab can speak with a model and a voice of its own. In the
   place's Settings → Speech service, tap **Override here**. Until you choose, it speaks as Global does. Downloads and where the
   speech server runs stay in Global.

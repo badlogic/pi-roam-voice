@@ -708,7 +708,7 @@ impl Session {
                 match inner.configure(&self.speech, &body) {
                     Ok(message) => {
                         inner.broadcast(&message, None);
-                        self.speech.want(&self.room.id, &inner.voice, inner.language);
+                        self.speech.want(&self.room.id, &inner.voice);
                         self.speech.prepare(&inner.voice, inner.language);
                     }
                     Err(message) => {
@@ -1010,7 +1010,7 @@ mod tests {
             let room = Room::open(id, speech.clone());
             let mut inner = room.inner.lock().unwrap();
             inner.configure(&speech, &json!({ "voice": voice })).unwrap();
-            speech.want(id, &inner.voice, "en");
+            speech.want(id, &inner.voice);
             drop(inner);
             speech.speaks(id);
             room

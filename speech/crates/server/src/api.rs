@@ -50,7 +50,6 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/models/qwen", get(|State(app): State<Arc<App>>| async move { Json(app.speech.naturals.report()) }).delete(remove_naturals))
         .route("/models/qwen/download", post(download_naturals))
         .route("/models/qwen/accept", post(accept_naturals))
-        .route("/models/qwen/faster", post(begin_sooner))
         .layer(DefaultBodyLimit::max(64 * 1024))
         .layer(from_fn_with_state(app.clone(), authorize))
         .with_state(app)
@@ -387,17 +386,6 @@ async fn accept_naturals(State(app): State<Arc<App>>) -> Response {
         Ok(true) => Json(app.speech.naturals.report()).into_response(),
         Ok(false) => refuse(StatusCode::CONFLICT, "not_ready", app.speech.naturals.trouble().unwrap_or("nothing was measured")),
         Err(error) => failed("accepting Qwen", error),
-    }
-}
-
-async fn begin_sooner(State(app): State<Arc<App>>, Json(body): Json<Value>) -> Response {
-    let Some(on) = body.get("on").and_then(Value::as_bool) else { return bad("on: true or false".into()) };
-    if !app.speech.naturals.models.ready() {
-        return refuse(StatusCode::CONFLICT, "not_ready", "Qwen is not downloaded yet");
-    }
-    match app.speech.begin_sooner(on) {
-        Ok(()) => Json(app.speech.naturals.report()).into_response(),
-        Err(error) => failed("beginning sooner", error),
     }
 }
 
