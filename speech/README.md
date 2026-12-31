@@ -44,6 +44,10 @@ Then, in the Pi: Global's Settings → Speech service → On another machine, wi
 - **The text is there when you stop.** An utterance ends a whole pause after its last word (0.8 s and a quarter more). Where it will be cut
   is known as soon as the silence begins, so it is decoded in the first 0.2 s of the pause and the text goes out the
   moment the pause is over. It is used only when the utterance has exactly the samples that were decoded.
+- **It can hear that you have finished** (off unless asked for: `turn` below, or `VOICE_TURN_END=1`). From 0.2 s of silence on, a
+  small model (DuplexTurn Nano, 21 MB) says every 0.1 s how much what was said sounds finished. Sure: the text goes out at
+  once. Unsure: after about a second, as without it. Clearly in the middle of something: only after the whole pause
+  asked for, which is then the longest wait; 2 s suit it. Nothing is computed while somebody speaks.
 - **No cold start from swap.** Idle for 10 minutes (`VOICE_IDLE_S`) it frees the models, so nothing of them can be
   swapped out. A connection loads them again before anybody has spoken, and while someone is connected a tiny run every
   two minutes keeps them in memory.
@@ -97,6 +101,21 @@ meetings, recorded by a microphone on the table, it passes on 96 % of the words.
 few times an hour (instrumental music, dishes, a dog) or some 70 times (somebody coughing all along); singing, a
 television and people talking nearby count as speech.
 
+## When it takes you for finished
+
+LiveKit's [eot-bench](https://github.com/livekit/eot-bench) data (real calls, CC BY 4.0; 400 turns in each language), through
+this server's detector. Cut: pauses in the middle of a turn (0.2 s and longer) in which it was sent. The settings were chosen on
+these recordings, so expect a little less.
+
+| | German: cut, of those over 0.8 s, wait (median, slowest tenth) | English |
+| --- | --- | --- |
+| a pause of 0.8 s | 6.3 %, 48 %, 1.03 s, 1.09 s | 10.2 %, 60 %, 1.03 s, 1.08 s |
+| `turn`, 2 s at most | 4.9 %, 28 %, 0.74 s, 1.14 s | 6.9 %, 35 %, 0.66 s, 1.09 s |
+
+A steady noise 15 dB below the voice (a fan) makes it less sure. There it cuts German speakers more often than the pause alone
+does: 7.1 % of the pauses against 4.7 %.
+The model was made for 14 languages, of which the recognizer knows German, English, Spanish, French, Italian, Dutch and Portuguese.
+
 ## API
 
 Every request needs `Authorization: Bearer $VOICE_TOKEN`, but `GET /health`.
@@ -110,8 +129,8 @@ Every request needs `Authorization: Bearer $VOICE_TOKEN`, but `GET /health`.
 | `POST /transcribe` | a WAV file of 5 to 30 s to `{"text"}` |
 | `POST /speak` | `{"text", "voice"?, "engine"?, "speed"?, "language"?}` to `audio/wav`, mono, 44.1 kHz (`qwen`: 24 kHz); `speed` 0.5 to 2 (1.05); at most 2000 characters |
 | `WS /speak/stream` | the same requests in order, streamed while they are made; can be cancelled |
-| `WS /listen[?silence=]` | 16 kHz mono PCM16 in; `speech_start`, `speech_end`, `final` out |
-| `WS /room[?silence=]` | a voice room: one owner whose speech everyone hears, microphones relayed, interim texts |
+| `WS /listen[?silence=][&turn=1]` | 16 kHz mono PCM16 in; `speech_start`, `speech_end`, `final` out |
+| `WS /room[?silence=][&turn=1]` | a voice room: one owner whose speech everyone hears, microphones relayed, interim texts |
 | `GET /models` | `{"state": "missing" \| "downloading" \| "ready" \| "failed", "done", "total", "error", "parts"}`, bytes; `parts`: the same for `parakeet`, `supertonic` and `qwen`, the first two of which are the whole. Qwen's `state` is also `checking` (tried out), `slow` or `unsupported`, its `speed` `{"factor", "first"}`: seconds of computing for a second of speech, and to the first sound |
 | `POST /models/download` | `{"parts"}?` (`parakeet` and `supertonic` without): starts their download (`202`, then as `GET /models`) |
 | `DELETE /models/supertonic`, `DELETE /models/qwen` | deletes one; the voices made stay |
@@ -125,7 +144,8 @@ Without models `/listen` and `/room` answer 503 `{"code": "not_ready"}` and `/sp
 PCM16LE), then `done {id, cancelled, firstChunkMs, ms, audioMs}` or `error {id?, error}`. Ids: `[A-Za-z0-9_-]{1,64}`.
 
 **`/listen`.** Client: binary microphone frames; `{"type": "reset"}`; `{"type": "vad", "silence"}`: the pause that ends an
-utterance, 0.3 to 2 s, from the next one on. Server: `ready {sampleRate, silence}`, `speech_start`, `speech_end`,
+utterance, 0.3 to 2 s, from the next one on; with `turn: true` it is the longest wait, and an utterance ends when it sounds
+finished (at once; `false` turns that off, left out: as it was). Server: `ready {sampleRate, silence}`, `speech_start`, `speech_end`,
 `final {text, ms}`, `vad {silence}`, `error`. An utterance keeps 750 ms before the detected speech, and ends by itself
 when no audio came for the pause and 0.3 s more.
 
@@ -150,7 +170,7 @@ when no audio came for the pause and 0.3 s more.
 Settings from the environment: `VOICE_FOLDER` (`<data>/voices`: the voices made here), `VOICE_SAVE` (`1`: Qwen always spares power,
 `0`: never; else on a laptop's battery only), `VOICE_QWEN_SOURCE` (another address with
 Qwen's files, checked all the same), `VOICE_VAD_THRESHOLD` (0.5), `VOICE_VAD_SILENCE` (0.8), `VOICE_VAD_MIN_SPEECH` (0.15),
-`VOICE_VAD_PREROLL_MS` (750), `VOICE_INTERIM_MS` (400; 0: none), `VOICE_INTERIM_MAX_S` (6), `VOICE_ROOM_MAX_ROOMS`,
+`VOICE_VAD_PREROLL_MS` (750), `VOICE_TURN_END` (1: `turn` for clients that do not say), `VOICE_INTERIM_MS` (400; 0: none), `VOICE_INTERIM_MAX_S` (6), `VOICE_ROOM_MAX_ROOMS`,
 `_CONNECTIONS`, `_TOTAL_CONNECTIONS`, `_PUBLISHERS`, `_PENDING`, `_BACKLOG_BYTES`, `VOICE_ROOM_HUMAN_QUEUE_S`,
 `VOICE_ROOM_SEND_TIMEOUT_S`.
 
@@ -158,7 +178,7 @@ Qwen's files, checked all the same), `VOICE_VAD_THRESHOLD` (0.5), `VOICE_VAD_SIL
 
 - `crates/engine`: the models, Supertonic's from ONNX files (`onnx.rs`), Parakeet's from a GGUF file (`gguf.rs`). The server knows `src/lib.rs` only: say a sentence, transcribe samples.
 - `crates/qwen`: Qwen3-TTS, a copy of its own repository's library ([its README](crates/qwen/README.md)).
-- `crates/server`: everything else. `natural.rs` holds what `qwen` needs: pieces of text, voices, recordings, speed. `segmenter.rs` cuts utterances, `vad.rs` hears speech, `speech.rs` loads, unloads and
+- `crates/server`: everything else. `natural.rs` holds what `qwen` needs: pieces of text, voices, recordings, speed. `segmenter.rs` cuts utterances, `vad.rs` hears speech, `endings.rs` hears its end, `speech.rs` loads, unloads and
   decodes ahead, `rooms.rs`, `listen.rs`, `stream.rs` and `api.rs` serve, `socket.rs` is one client's queue, `models.rs`
   downloads.
 

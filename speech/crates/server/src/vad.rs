@@ -205,6 +205,17 @@ impl Detector {
         })
     }
 
+    /// Ends the utterance in progress where `pause` says, as if it had been silent long enough. `None`: none, or
+    /// somebody speaks.
+    pub fn end(&mut self) -> Option<Segment> {
+        let (_, end) = self.pause()?;
+        let start = self.start.take()?;
+        let audio = self.buffer[start - self.head..end - self.head].to_vec();
+        self.drop_until(end);
+        (self.speech_from, self.silent_from, self.triggered) = (0, 0, false);
+        Some((start, audio))
+    }
+
     /// The threshold and the pause that end an utterance, tightened once it is long.
     fn rules(&self) -> (f32, usize) {
         if self.buffer.len() > LONG { (LONG_THRESHOLD, samples(LONG_SILENCE)) } else { (self.threshold, self.silence) }

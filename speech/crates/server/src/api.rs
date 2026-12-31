@@ -279,7 +279,10 @@ async fn download(State(app): State<Arc<App>>, body: axum::body::Bytes) -> Respo
     }
     for part in &asked {
         match part.as_str() {
-            "parakeet" => speech.models.download(),
+            "parakeet" => {
+                speech.models.download();
+                speech.ends.download();
+            }
             "supertonic" => speech.supertonic.download(),
             _ if speech.naturals.supported => want_qwen(&speech.naturals),
             _ => {} // its state says it

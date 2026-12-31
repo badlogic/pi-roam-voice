@@ -53,6 +53,14 @@ to the GGUF format and quantized to 8 bits by [handy-computer](https://huggingfa
 `d8d8c32cb2017c57e5307767343e97870f8a7f53`. It comes as it is, without warranties (section 5 of the licence).
 NVIDIA does not endorse this plugin.
 
+## DuplexTurn Nano: whether somebody has finished speaking
+
+[DuplexTurn](https://github.com/rittim/DuplexTurn) Nano v2.1, Apache 2.0, from
+[neilonix88/DuplexTurn](https://huggingface.co/neilonix88/DuplexTurn), commit `9083f0c1e10cd5409970276155f318883be490cc`; downloaded
+with the recognizer, unchanged. Built on OpenAI's Whisper base (MIT). Its makers name their training data, and the terms some of it came
+with, in their [notices](https://github.com/rittim/DuplexTurn/blob/main/THIRD_PARTY_NOTICES.md). "Developed using Basis
+Conversations 1500, published by Basis".
+
 ## Silero VAD 6.3: where speech begins and ends
 
 © 2020-present Silero Team, MIT: [licenses/silero-vad-MIT.txt](licenses/silero-vad-MIT.txt). Its weights (from

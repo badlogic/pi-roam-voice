@@ -1,6 +1,7 @@
 //! Pi Roam's speech server. `pi-speech --help` says how to run it, README.md what it serves.
 
 mod api;
+mod endings;
 mod listen;
 mod models;
 mod natural;
@@ -69,7 +70,11 @@ fn run() -> Result<()> {
     let models = || -> Result<Arc<models::Models>> { Ok(Arc::new(models::Models::new(data.context("--data <folder> is missing")?))) };
     match command.as_str() {
         "serve" => serve(models()?, download, parent),
-        "download" => fetch(&models()?),
+        "download" => {
+            let models = models()?;
+            fetch(&models)?;
+            fetch(&Arc::new(models::Models::ends(models.dir.clone())))
+        }
         "check" => check(models()?.as_ref()),
         "say" => say(models()?.as_ref(), &words.join(" "), &voice, &language, &out),
         "--version" | "-V" => {
@@ -103,12 +108,14 @@ fn serve(models: Arc<models::Models>, download: bool, parent: bool) -> Result<()
         let voices = std::env::var_os("VOICE_FOLDER").map_or_else(|| models.dir.join("voices"), PathBuf::from);
         let part = |folder: &str| Arc::new(models::Models::part(models.dir.clone(), folder));
         let (parakeet, supertonic) = (part(models::PARAKEET), part(models::SUPERTONIC));
+        let ends = Arc::new(models::Models::ends(models.dir.clone()));
         if download {
             parakeet.download();
             supertonic.download();
+            ends.download();
         }
         let naturals = Arc::new(models::Models::alone(models.dir.join("qwen3-tts"), natural::files()));
-        let speech = speech::Speech::new(parakeet, supertonic, speech::Naturals::new(naturals, voices));
+        let speech = speech::Speech::new(parakeet, supertonic, ends, speech::Naturals::new(naturals, voices));
         tokio::spawn(speech.clone().watch());
         let app = Arc::new(api::App { token, speech, hub: rooms::Hub::new() });
         println!("{}", serde_json::json!({ "listening": port }));

@@ -182,6 +182,22 @@ impl Segmenter {
         events
     }
 
+    /// How long the utterance in progress has been silent, once `Event::Pause` was said for it.
+    pub fn silent(&self) -> Option<f32> {
+        self.vad.pause().filter(|_| self.paused).map(|(silent, _)| silent as f32 / RATE as f32)
+    }
+
+    /// Seconds from the utterance's first speech to the pause it is in, or to now.
+    pub fn spoken(&self) -> f32 {
+        self.since_start as f32 / RATE as f32 + self.settings.min_speech - self.silent().unwrap_or(0.0)
+    }
+
+    /// Ends the utterance in the middle of its pause, with what `Event::Pause` said of it.
+    pub fn finish(&mut self) -> Option<Event> {
+        let (start, audio) = self.vad.end()?;
+        Some(self.ended(start, audio))
+    }
+
     /// Feeds 16 kHz audio of any length.
     pub fn accept(&mut self, samples: &[f32]) -> Vec<Event> {
         let mut events = vec![];
@@ -216,13 +232,8 @@ impl Segmenter {
             events.push(Event::Start);
         }
         if let Some((start, audio)) = ended {
-            let start = self.base + start;
-            self.speaking = false;
-            self.paused = false;
-            self.current = None;
-            let end = start + audio.len();
-            events.push(Event::End(self.extend(start, audio)));
-            self.previous_end = end;
+            let event = self.ended(start, audio);
+            events.push(event);
         }
         match self.vad.pause() {
             Some((silent, end)) if silent >= PAUSE * WINDOW && !self.paused => {
@@ -235,6 +246,18 @@ impl Segmenter {
             }
             _ => {}
         }
+    }
+
+    /// The detector cut `audio` out, from its sample `start` on.
+    fn ended(&mut self, start: usize, audio: Vec<f32>) -> Event {
+        let start = self.base + start;
+        self.speaking = false;
+        self.paused = false;
+        self.current = None;
+        let end = start + audio.len();
+        let whole = self.extend(start, audio);
+        self.previous_end = end;
+        Event::End(whole)
     }
 
     fn apply_silence(&mut self) {

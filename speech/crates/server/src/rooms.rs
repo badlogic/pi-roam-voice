@@ -6,12 +6,13 @@
 //! Where more waits than one go takes, several are made together, which is less work: each still starts and ends by itself.
 
 use crate::api::{parse_speed, refuse, resolve, resolve_language, valid_id, App};
-use crate::listen::{asked_silence, parse_silence, rounded, samples, Finals};
+use crate::listen::{asked_silence, asked_turn, parse_silence, rounded, samples, Finals};
 use crate::segmenter::{Event, Segmenter, RATE};
 use crate::socket::{self, Bounds, Out};
 use crate::natural::{recorded_in, PIECE_CHARS, PIECE_SENTENCES, TOGETHER};
 use crate::speech::{Say, Speech, Voice, NOT_READY};
 use crate::text::{english_or_german, sentences};
+use crate::endings::{Answer, Endings};
 use axum::extract::ws::{Message, WebSocketUpgrade};
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -571,6 +572,7 @@ pub async fn handle(State(app): State<Arc<App>>, Query(query): Query<HashMap<Str
         Ok(silence) => silence,
         Err(refusal) => return refusal,
     };
+    let turn = asked_turn(&query);
     if !app.speech.models.ready() {
         return refuse(StatusCode::SERVICE_UNAVAILABLE, "not_ready", NOT_READY);
     }
@@ -601,11 +603,13 @@ pub async fn handle(State(app): State<Arc<App>>, Query(query): Query<HashMap<Str
         let mut session = Session {
             finals: Finals::new(app.speech.clone(), out.clone()),
             hub: hub.clone(), room: room.clone(), connection: connection.clone(), speech: app.speech.clone(), silence, mic: None,
+            endings: Endings::new(app.speech.clone(), turn),
         };
         let mut stall = tokio::time::interval(Duration::from_millis(200));
         loop {
             tokio::select! {
                 _ = stall.tick() => session.stall(),
+                answer = session.endings.answer() => session.answered(answer),
                 message = messages.next() => match message {
                     None => break,
                     Some(message) if match &message { Message::Text(t) => t.len(), Message::Binary(d) => d.len(), _ => 0 } > MAX_FRAME => {
@@ -650,6 +654,7 @@ struct Session {
     speech: Arc<Speech>,
     finals: Finals,
     silence: Option<f32>,
+    endings: Endings,
     mic: Option<Mic>,
 }
 
@@ -685,6 +690,9 @@ impl Session {
             "vad" => match parse_silence(body.get("silence")) {
                 Ok(silence) => {
                     self.silence = Some(silence);
+                    if let Some(turn) = body.get("turn").and_then(Value::as_bool) {
+                        self.endings.set(turn);
+                    }
                     if let Some(mic) = &mut self.mic {
                         mic.segmenter.set_silence(silence);
                     }
@@ -751,8 +759,15 @@ impl Session {
         let Some(mic) = &mut self.mic else { return };
         mic.last = Instant::now();
         let events = mic.segmenter.accept(&samples(data));
+        self.endings.listen(&mic.segmenter);
         self.heard(events);
         self.interim();
+    }
+
+    /// The model says how sure it is that the speaker has finished.
+    fn answered(&mut self, answer: Answer) {
+        let event = self.mic.as_mut().and_then(|mic| answer.finish(&mut mic.segmenter));
+        self.heard(event.into_iter().collect());
     }
 
     /// Makes this connection a publisher.
@@ -928,7 +943,7 @@ mod tests {
         let (tell, told) = std::sync::mpsc::channel();
         let load = Box::new(move |_: &Voices| Ok(Box::new(Teller(tell.clone())) as Box<dyn Natural>));
         let none = Arc::new(crate::models::Models::of(dir.join("none"), vec![file], &[]));
-        (Speech::new(none.clone(), none, Naturals::with(models, voices, true, load)), dir, voice, told)
+        (Speech::new(none.clone(), none.clone(), none, Naturals::with(models, voices, true, load)), dir, voice, told)
     }
 
     fn ask(room: &Room, sentences: &[&str]) {

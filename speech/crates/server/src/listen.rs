@@ -5,6 +5,7 @@ use crate::api::{number, refuse, App};
 use crate::segmenter::{Event, Segmenter, MAX_SILENCE, MIN_SILENCE, RATE};
 use crate::socket::{self, Bounds, Out};
 use crate::speech::{Decoder, Speech, NOT_READY};
+use crate::endings::Endings;
 use axum::extract::ws::{Message, WebSocketUpgrade};
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -31,6 +32,11 @@ pub fn asked_silence(query: &HashMap<String, String>) -> Result<Option<f32>, Res
     parse_silence(Some(&Value::String(value.clone())))
         .map(Some)
         .map_err(|error| refuse(StatusCode::BAD_REQUEST, "invalid_config", &error))
+}
+
+/// `?turn=` of a request: whether utterances end when the speaker sounds finished (`endings.rs`).
+pub fn asked_turn(query: &HashMap<String, String>) -> Option<bool> {
+    query.get("turn").map(|value| value == "1")
 }
 
 /// 16-bit little-endian PCM as samples.
@@ -86,6 +92,7 @@ pub async fn handle(State(app): State<Arc<App>>, Query(query): Query<HashMap<Str
         let out = Out::new(Bounds::NONE);
         let mut messages = socket::run(socket, out.clone());
         let mut finals = Finals::new(app.speech.clone(), out.clone());
+        let mut endings = Endings::new(app.speech.clone(), asked_turn(&query));
         out.json(json!({ "type": "ready", "sampleRate": RATE, "silence": rounded(segmenter.silence()) }));
         let mut last = Instant::now();
         let mut stall = tokio::time::interval(Duration::from_millis(200));
@@ -99,14 +106,17 @@ pub async fn handle(State(app): State<Arc<App>>, Query(query): Query<HashMap<Str
                     eprintln!("listen: audio stalled {idle:.1} s mid-utterance; ending it");
                     segmenter.flush()
                 }
+                answer = endings.answer() => answer.finish(&mut segmenter).into_iter().collect(),
                 message = messages.next() => match message {
                     None => break,
                     Some(Message::Binary(data)) => {
                         last = Instant::now();
-                        segmenter.accept(&samples(&data))
+                        let events = segmenter.accept(&samples(&data));
+                        endings.listen(&segmenter);
+                        events
                     }
                     Some(Message::Text(text)) => {
-                        command(&text, &mut segmenter, &mut finals, &out);
+                        command(&text, &mut segmenter, &mut finals, &mut endings, &out);
                         continue;
                     }
                     Some(_) => continue,
@@ -132,7 +142,7 @@ pub fn rounded(seconds: f32) -> f64 {
     (seconds as f64 * 1e4).round() / 1e4
 }
 
-fn command(text: &str, segmenter: &mut Segmenter, finals: &mut Finals, out: &Out) {
+fn command(text: &str, segmenter: &mut Segmenter, finals: &mut Finals, endings: &mut Endings, out: &Out) {
     let Ok(body) = serde_json::from_str::<Value>(text) else { return };
     match body.get("type").and_then(Value::as_str) {
         Some("reset") => {
@@ -146,6 +156,9 @@ fn command(text: &str, segmenter: &mut Segmenter, finals: &mut Finals, out: &Out
         Some("vad") => match parse_silence(body.get("silence")) {
             Ok(silence) => {
                 segmenter.set_silence(silence);
+                if let Some(turn) = body.get("turn").and_then(Value::as_bool) {
+                    endings.set(turn);
+                }
                 out.json(json!({ "type": "vad", "silence": rounded(segmenter.next_silence()) }));
             }
             Err(message) => out.json(json!({ "type": "error", "code": "invalid_config", "message": message })),

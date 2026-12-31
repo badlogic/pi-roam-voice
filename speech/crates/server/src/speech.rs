@@ -16,7 +16,7 @@ use crate::segmenter::{Segmenter, Settings};
 use crate::text::sentences;
 use crate::turns::{Turn, Turns};
 use anyhow::{bail, ensure, Context, Result};
-use speech_engine::{Sentence, Stt, Tts, SAMPLE_RATE};
+use speech_engine::{Ends, Heard, Sentence, Stt, Tts, SAMPLE_RATE};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -193,8 +193,12 @@ pub struct Speech {
     /// The recognizer's: without it there is no voice mode.
     pub models: Arc<Models>,
     pub supertonic: Arc<Models>,
+    pub ends: Arc<Models>,
+    /// Utterances end when the speaker sounds finished, for clients that do not say whether they want that.
+    pub turn_end: bool,
     pub naturals: Arc<Naturals>,
     stt: Slot<dyn Stt>,
+    hears_ends: Slot<dyn Ends>,
     quicks: Arc<Turns<Quick>>,
     slows: Arc<Turns<Slow>>,
     /// The open rooms, by their ids.
@@ -227,12 +231,15 @@ fn setting(name: &str, default: f32) -> f32 {
 }
 
 impl Speech {
-    pub fn new(models: Arc<Models>, supertonic: Arc<Models>, naturals: Naturals) -> Arc<Self> {
+    pub fn new(models: Arc<Models>, supertonic: Arc<Models>, ends: Arc<Models>, naturals: Naturals) -> Arc<Self> {
         let speech = Arc::new(Speech {
             models,
             supertonic,
+            ends,
+            turn_end: setting("VOICE_TURN_END", 0.0) > 0.0,
             naturals: Arc::new(naturals),
             stt: Slot(Mutex::new(None)),
+            hears_ends: Slot(Mutex::new(None)),
             quicks: Arc::default(),
             slows: Arc::default(),
             rooms: Mutex::default(),
@@ -417,6 +424,29 @@ impl Speech {
         self.stt.get(|| timed("recognizer", || speech_engine::load_stt(&self.models.dir)))
     }
 
+    /// Somebody's utterances are to end when they sound finished: has the model there and loaded.
+    pub fn want_ends(self: &Arc<Self>) {
+        self.ends.download();
+        if self.ends.ready() {
+            let speech = self.clone();
+            tokio::task::spawn_blocking(move || {
+                if let Err(error) = speech.finished(&mut Heard::default(), &[]) {
+                    eprintln!("speech: {error:#}");
+                }
+            });
+        }
+    }
+
+    #[cfg(test)]
+    pub fn hears_ends_with(&self, ends: Arc<dyn Ends>) {
+        *self.hears_ends.0.lock().unwrap() = Some(ends);
+    }
+
+    /// How sure the engine is that who said `samples` has finished. Blocking.
+    pub fn finished(&self, heard: &mut Heard, samples: &[f32]) -> Result<f32> {
+        Ok(self.hears_ends.get(|| timed("what hears the end of a turn", || speech_engine::load_ends(&self.ends.dir)))?.finished(heard, samples))
+    }
+
     /// Notes a connection and loads the models for it.
     pub fn connect(self: &Arc<Self>) -> User {
         self.users.fetch_add(1, Ordering::SeqCst);
@@ -462,7 +492,7 @@ impl Speech {
                 if quiet > self.idle {
                     let (mut quick, mut slow) = (self.quicks.turn(Instant::now()).await, self.turn().await);
                     // `|`: all.
-                    if unload(&mut quick) | unload(&mut slow) | self.stt.clear() {
+                    if unload(&mut quick) | unload(&mut slow) | self.stt.clear() | self.hears_ends.clear() {
                         give_back();
                         eprintln!("speech: models unloaded after {} s without use", quiet.as_secs());
                     }

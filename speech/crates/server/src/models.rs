@@ -64,6 +64,11 @@ impl Models {
         Self::of(dir, files, if folder == PARAKEET { speech_engine::RETIRED } else { &[] })
     }
 
+    /// What hears the end of a turn: comes with the recognizer, which works without it.
+    pub fn ends(dir: PathBuf) -> Self {
+        Self::of(dir, speech_engine::ENDS.iter().collect(), &[])
+    }
+
     /// `of`, in a folder with nothing else in it.
     pub fn alone(dir: PathBuf, files: Vec<&'static ModelFile>) -> Self {
         Models { alone: true, ..Self::of(dir, files, &[]) }
