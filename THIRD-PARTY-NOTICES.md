@@ -43,6 +43,15 @@ The voice "Pipi" (`speech/crates/server/assets/voices/pipi-de.json` and `pipi-en
 [ElevenLabs](https://elevenlabs.io), and is shared by him. The file holds what Qwen3-TTS needs of ten seconds of it in German
 and ten in English, and the words said in them, not the recordings.
 
+## Female 1 to 5 and Male 1 to 5: ten voices for Qwen
+
+These voices (`speech/crates/server/assets/voices/premade.bin`, inside the executables) were made with Supertonic 3 by
+Supertone Inc.: its ten voices said some ten seconds in each of nine languages. The file holds what Qwen3-TTS needs of that, and
+the words said, not the recordings. The use restrictions of Supertonic 3's licence, BigScience Open RAIL-M (section III and
+Attachment A, whole in [licenses/supertonic-3-OpenRAIL-M.txt](licenses/supertonic-3-OpenRAIL-M.txt)), apply to these voices too:
+whoever uses or passes them on has to keep to them and pass them on. Among them: no harm to minors, no deceiving
+others with false information, no discrimination, and always saying that a machine speaks.
+
 ## Parakeet TDT 0.6B v3: speech to text
 
 "[Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)" by NVIDIA Corporation, licensed under

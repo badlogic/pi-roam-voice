@@ -32,6 +32,21 @@ export function offerOf(voices: Voices | null | undefined, model: Model) {
 	return voices.voices.length === 0 ? undefined : voices;
 }
 
+type Offer = ReturnType<typeof offerOf>;
+
+/** The language a voice was recorded in; "" where that isn't known. */
+export const languageOf = (offer: Offer, voice: string): string => {
+	const found = offer?.voices.find(({ id }) => id === voice);
+	return found !== undefined && "language" in found ? String(found.language) : "";
+};
+
+/** The voices recorded in `language`; with `others`, those whose language isn't known, too. */
+export const inLanguage = (offer: Offer, language: string, others = false) =>
+	(offer?.voices ?? []).filter(({ id }) => {
+		const own = languageOf(offer, id);
+		return own === language || (others && own === "");
+	});
+
 /** The voice `model` speaks in: the one chosen for it, while it is there, else its first; "" when it has none. */
 export function voiceOf(voices: Voices | null | undefined, speaker: Speaker | null, model: Model): string {
 	const all: readonly Named[] = offerOf(voices, model)?.voices ?? [];

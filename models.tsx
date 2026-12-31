@@ -10,6 +10,8 @@ import {
 	DeleteIcon,
 	ErrorLine,
 	type Held,
+	PickRow,
+	RowList,
 	type ThingSettingsProps,
 	useAction,
 	useMessages,
@@ -17,7 +19,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useState } from "react";
 import { AddVoice } from "./add-voice.tsx";
-import { adopted, languagesOf, modelOf, offerOf, resolved, voiceOf } from "./choice.ts";
+import { adopted, inLanguage, languageOf, languagesOf, modelOf, offerOf, resolved, voiceOf } from "./choice.ts";
 import {
 	type Ends,
 	type Model,
@@ -386,7 +388,7 @@ function VoiceRows({
 	readonly place?: boolean;
 	readonly speaking: ReturnType<typeof useSpeaking>["speaking"];
 }) {
-	const { t } = useMessages(messages);
+	const { t, locale } = useMessages(messages);
 	const { voices } = service.data;
 	const manage = service.data.manage && !place;
 	const sheet = useSheet();
@@ -395,17 +397,39 @@ function VoiceRows({
 	const playing = useSample();
 	const offer = offerOf(voices, model);
 	const chosen = voiceOf(voices, speaker, model);
-	const all = offer?.voices ?? [];
+	/** The languages there are recordings in: one is shown at a time, that of the voice chosen at first. */
+	const recorded = languagesOf(offer).filter(({ id }) => inLanguage(offer, id).length > 0);
+	const mine = (locale ?? navigator.language).slice(0, 2);
+	const [shown = [languageOf(offer, chosen), mine, "en"].find((id) => recorded.some((each) => each.id === id)), show] =
+		useState<string>();
+	const all = recorded.length > 1 && shown !== undefined ? inLanguage(offer, shown, true) : (offer?.voices ?? []);
 	// A sample ends with the page.
 	useEffect(() => stopSample, []);
 	const play = (voice: string) => {
-		const as = resolved(voices, { model, supertonic: "", qwen: "", [model]: voice }, speaking);
+		// A recording speaks its own language best.
+		const own = languageOf(offer, voice);
+		const as = resolved(
+			voices,
+			{ model, supertonic: "", qwen: "", [model]: voice },
+			own ? { ...speaking, language: own } : speaking,
+		);
 		playSample({ ...as, voice });
 	};
 	const choose = (voice: string) => void action.overlap(async (ctx) => chooser?.choose({ model, voice }, ctx));
 	return (
 		<>
 			<h3 className={styles.group}>{t("voice")}</h3>
+			{recorded.length > 1 && shown !== undefined ? (
+				<RowList>
+					<PickRow
+						data={{ "data-voice-shown": shown }}
+						label={t("recordedIn")}
+						onPick={show}
+						options={recorded.map(({ id, name }) => ({ value: id, label: name }))}
+						value={shown}
+					/>
+				</RowList>
+			) : null}
 			{all.map((each) => (
 				<div className={styles.item} data-voice-row={each.id} key={each.id}>
 					{/* biome-ignore lint/a11y/noLabelWithoutControl: the radio inside is the kit's. */}

@@ -406,6 +406,13 @@ export const TOKEN_PATH = voicePlugin.route("token");
 export const SAMPLE_TEXT: Readonly<Record<string, string>> = {
 	de: "Hallo! So klinge ich, wenn ich dir meine Antworten vorlese.",
 	en: "Hi. This is how I sound when I read my answers to you.",
+	es: "¡Hola! Así sueno cuando te leo mis respuestas.",
+	fr: "Bonjour ! Voilà ma voix quand je te lis mes réponses.",
+	it: "Ciao! Ecco la mia voce quando ti leggo le mie risposte.",
+	pt: "Olá! É assim que eu soo quando leio as minhas respostas para você.",
+	ru: "Привет! Вот так я звучу, когда читаю тебе свои ответы.",
+	ja: "こんにちは。答えを読み上げるときは、こんな声です。",
+	ko: "안녕하세요. 답변을 읽어 드릴 때 제 목소리는 이렇습니다.",
 };
 
 /** The longest text one speech request synthesizes: the page sends a sentence or two at a time. */

@@ -90,7 +90,7 @@ Pi's.
 
 | | Supertonic | Qwen |
 | --- | --- | --- |
-| voices | 10 | Pipi (EN), Pipi (DE), and those you add |
+| voices | 10 | Pipi in English and German, the same ten in nine languages, and those you add |
 | languages | 31 | 10 |
 | memory of the server while used | 0.9 GB | 2.1 GB |
 | first sound, i9-13900, 4 fast cores | 0.04 to 0.15 s | 0.33 to 0.5 s |

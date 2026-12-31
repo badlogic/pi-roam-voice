@@ -7,6 +7,7 @@
 //! machines: `Speed` is measured once, on this one, before anybody is offered it.
 
 use crate::text::sentences;
+use crate::premade::{premade, PREMADE};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use qwen_engine::engine::{self, Engine, Mode, Support, Voice};
 use serde_json::{json, Value};
@@ -307,21 +308,6 @@ impl Natural for Qwen {
     }
 }
 
-/// A voice that comes with this program: what `learn` made of one recording, and the language it is in, whose accent Qwen
-/// copies, too. Somebody recorded in two languages is two voices.
-struct Premade {
-    id: &'static str,
-    name: &'static str,
-    language: &'static str,
-    file: &'static [u8],
-}
-
-/// The first one is Qwen's voice until another is chosen. THIRD-PARTY-NOTICES.md says whose they are.
-const PREMADE: &[Premade] = &[
-    Premade { id: "qwen-pipi-en", name: "Pipi (EN)", language: "en", file: include_bytes!("../assets/voices/pipi-en.json") },
-    Premade { id: "qwen-pipi-de", name: "Pipi (DE)", language: "de", file: include_bytes!("../assets/voices/pipi-de.json") },
-];
-
 /// A voice made from a recording.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Made {
@@ -345,10 +331,6 @@ pub fn voice_id(id: &str) -> bool {
     id.strip_prefix(PREFIX).is_some_and(|rest| (1..=40).contains(&rest.len()) && rest.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
-fn premade(id: &str) -> Option<&'static Premade> {
-    PREMADE.iter().find(|voice| voice.id == id)
-}
-
 impl Voices {
     pub fn new(dir: PathBuf) -> Self {
         Voices { dir }
@@ -356,7 +338,7 @@ impl Voices {
 
     /// `PREMADE`, then those made here by name.
     pub fn all(&self) -> Vec<Made> {
-        let premade = PREMADE.iter().map(|voice| Made { id: voice.id.into(), name: voice.name.into(), here: false, language: Some(voice.language) });
+        let premade = PREMADE.iter().map(|voice| Made { id: voice.id.clone(), name: voice.name.clone(), here: false, language: Some(voice.language) });
         premade.chain(self.made()).collect()
     }
 
@@ -387,7 +369,7 @@ impl Voices {
 
     fn file(&self, id: &str) -> Result<Vec<u8>> {
         if let Some(voice) = premade(id) {
-            return Ok(voice.file.to_vec());
+            return Ok(voice.file());
         }
         ensure!(voice_id(id), "unknown voice {id}");
         fs::read(self.path(id, "voice")).map_err(|_| anyhow!("the voice {id} is no longer there"))
@@ -563,7 +545,8 @@ mod tests {
         assert!(voice_id(&one.id) && one.id != two.id);
         assert_eq!(voices.made(), [two.clone(), one.clone()]);
         let all: Vec<(String, bool)> = voices.all().into_iter().map(|voice| (voice.name, voice.here)).collect();
-        assert_eq!(all, [("Pipi (EN)".into(), false), ("Pipi (DE)".into(), false), ("Anna".into(), true), ("Zoë".into(), true)]);
+        assert_eq!(all[..2], [("Pipi (EN)".into(), false), ("Pipi (DE)".into(), false)]);
+        assert_eq!(all[PREMADE.len()..], [("Anna".into(), true), ("Zoë".into(), true)]);
         assert_eq!(voices.file(&one.id).unwrap(), b"one");
         #[cfg(unix)]
         for path in [dir.join("voices"), voices.path(&one.id, "voice"), voices.path(&one.id, "json")] {
