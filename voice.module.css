@@ -333,6 +333,11 @@
 	gap: 1.5rem;
 }
 
+/* In a place, the rows about where it comes from stand right above it. */
+.page[data-speech-settings="place"] {
+	padding-block-start: 1rem;
+}
+
 .itemMain[data-plain] {
 	cursor: default;
 }
