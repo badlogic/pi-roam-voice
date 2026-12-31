@@ -44,7 +44,7 @@ type Service = Held<typeof VoiceService, typeof MODELS_READ>;
 const ADD = "badlogic.voice.add";
 
 /** The thing of a Speech service, as its page holds it. */
-type SpeechHeld = Pick<ThingSettingsProps<typeof SpeechKind, readonly ["speaker"]>["held"], "can" | "data">;
+type SpeechHeld = Pick<ThingSettingsProps<typeof SpeechKind, readonly ["global", "speaker"]>["held"], "can" | "data">;
 
 /** Chooses what speaks for a Speech service; nothing for who may not. */
 type Choose = SpeechHeld["can"]["manage"];
@@ -56,7 +56,7 @@ function firstVoice(part: Part, service: Service, speaker: Speaker | null, langu
 	return own === undefined ? {} : { voice: own.id };
 }
 
-/** What speaks at one place: as Global's, or a model that is there and a voice of it. */
+/** What speaks at one place: as Global's, or a model that is there and a voice of it; Global's own, only to read there. */
 export function PlaceModels({
 	service,
 	held,
@@ -69,18 +69,18 @@ export function PlaceModels({
 	const { t, locale } = useMessages(messages);
 	const mine = (locale ?? navigator.language).slice(0, 2);
 	const { voices, parts, setup } = service.data;
-	const { speaker } = held.data;
+	const { speaker, global } = held.data;
 	const action = useAction(choose);
 	const { speaking } = useSpeaking();
 	const here = SPEAKERS.filter((part) => offerOf(voices, part) !== undefined);
 	if (setup.state !== "ready" || voices === null) return <p className={styles.itemLine}>{t("placeUnset")}</p>;
-	const model = speaker === null ? undefined : modelOf(voices, speaker);
+	const model = speaker === null && !global ? undefined : modelOf(voices, speaker);
 	const pick = (choice: Parameters<NonNullable<Choose>["choose"]>[0]) =>
 		void action.overlap(async (ctx) => choose?.choose(choice, ctx));
 	return (
 		<div className={styles.list} data-voice-models="place">
 			<h3 className={styles.group}>{t("model")}</h3>
-			{[undefined, ...here].map((part) => {
+			{[...(global ? [] : [undefined]), ...here].map((part) => {
 				const name = part === undefined ? t("asGlobal") : NAMES[part];
 				return (
 					<div className={styles.item} data-voice-model={part ?? "global"} key={part ?? ""}>

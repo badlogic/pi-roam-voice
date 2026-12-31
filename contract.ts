@@ -216,15 +216,18 @@ const SpeechKindV3 = SpeechKindV2.evolve((e) =>
  * (`global`: false; a game lab's). All share Pi's one server and its downloads: where it runs is Global's alone, and
  * refused on another. `speaker`: what was chosen for it; null: nothing, it speaks as Global's does.
  */
-export const SpeechKind = SpeechKindV3.evolve((e) =>
-	e
-		.addState("global", bool())
-		.addState("speaker", union([Speaker, nul()]))
-		.addMethod("choose", obj({ model: union([Model, nul()]), voice: opt(VoiceId) }), nul())
-		.changeTick("read", { gives: ["url", "tokenSet", "own", "ownProgress", "asked", "global", "speaker"] })
-		.changeTick("manage", {
-			gives: ["read", "setUrl", "setToken", "tokenDrop", "setOwn", "choose"],
-		}),
+export const SpeechKind = SpeechKindV3.evolve(
+	(e) =>
+		e
+			.addState("global", bool())
+			.addState("speaker", union([Speaker, nul()]))
+			.addMethod("choose", obj({ model: union([Model, nul()]), voice: opt(VoiceId) }), nul())
+			.changeTick("read", { gives: ["url", "tokenSet", "own", "ownProgress", "asked", "global", "speaker"] })
+			.changeTick("manage", {
+				gives: ["read", "setUrl", "setToken", "tokenDrop", "setOwn", "choose"],
+			}),
+	// One per place, the nearest counts: made with "Override here", as the sets of agents' tools.
+	{ make: { atLeast: { people: editor, agents: admin } }, override: true },
 );
 
 /** The speech service's id. */

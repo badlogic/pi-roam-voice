@@ -34,11 +34,10 @@ function configure({ socket, language }: Open, voices: Voices | null, speaker: S
 	socket.send(JSON.stringify({ type: "config", voice, speed, ...(spoken === undefined ? {} : { language: spoken }) }));
 }
 
-/** Serves the door on `host`. */
+/** Serves the door on `host`, and keeps the rooms it opened speaking as chosen. */
 export function serveDoor(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(SpeechDoors, { compose: (table) => table[0]?.value });
-	contribute(host, voicePlugin.id("door-here"), (self) => {
-		self.contribute(SpeechDoors, DOOR);
+	contribute(host, voicePlugin.id("door-rooms"), (self) => {
 		const state = self.get(ServiceState, {});
 		const store = self.get(VoiceStore, {});
 		const speakers = self.liveQuery(store.speakers.all, {}, { first: MOST });
@@ -78,16 +77,20 @@ async function speakingAt(speech: SpeechId, ctx: Ctx) {
 	return { state, voices: state.voices.value, speaker: speakerOf(rows.items, speech, pi.items[0]?.speech ?? "") };
 }
 
-const DOOR: SpeechDoor = {
-	at: speechAt,
+/** The door: the server facet contributes it. */
+export const DOOR: SpeechDoor = {
+	at: (workspace, ctx) => speechAt(workspace, ctx),
 	look: async (speech, ctx) => {
 		const { state, voices, speaker } = await speakingAt(speech, ctx);
 		const ready = state.setup.value.state === "ready" && voices !== null;
 		return { state: state.setup.value.state, model: ready ? modelOf(voices, speaker) : null };
 	},
 	give: async ({ workspace, language, by }, ctx) => {
-		const things = await ctx.get(Things, {});
 		const store = await ctx.get(VoiceStore, {});
+		// One a person made there is the place's own already.
+		const own = await speechAt(workspace, ctx, "here");
+		if (own !== undefined) return own;
+		const things = await ctx.get(Things, {});
 		const made = await makeThing(
 			things,
 			SpeechKind,
@@ -124,12 +127,12 @@ const DOOR: SpeechDoor = {
 	},
 };
 
-/** The nearest Speech service shown at `workspace`, read as the server. */
-export async function speechAt(workspace: WorkspaceId, ctx: Ctx): Promise<SpeechId | undefined> {
-	const things = await ctx.get(ThingsList, { workspace, kind: SpeechKind.name, from: "" });
+/** The nearest Speech service shown at `workspace` (`here`: living there, shown or not), read as the server. */
+async function speechAt(workspace: WorkspaceId, ctx: Ctx, from: "" | "here" = ""): Promise<SpeechId | undefined> {
+	const things = await ctx.get(ThingsList, { workspace, kind: SpeechKind.name, from });
 	// The list is sent only while followed: one look, then let go.
 	const listed = await things.list.watch(ctx);
-	const nearest = listed.value.rows.findLast((row) => !row.hidden);
+	const nearest = listed.value.rows.findLast((row) => from === "here" || !row.hidden);
 	await listed.stop();
 	return nearest && idOf(SpeechKind, nearest);
 }

@@ -56,7 +56,8 @@ export function SpeechSettings({ held, readOnly }: Props) {
 	const service = useHeld(VoiceService, NO_PARAMS, SETUP_READ);
 	const known = service.kind === "ready" ? service.held : undefined;
 	const why = failureText(known?.data.failure);
-	if (!held.data.global)
+	// Read at a place it comes down to, Global's shows only what speaks there.
+	if (!held.data.global || readOnly)
 		return (
 			<div className={styles.page} data-speech-settings="place">
 				{known === undefined ? null : <PlaceModels choose={manage} held={held} service={known} />}
