@@ -13,7 +13,8 @@
 // reference is one bus that hears both Pi and the people (pibot's tap moved from the stream to that bus), so voices
 // from the speaker are not taken for yours.
 
-import { Reserve } from "./reserve.ts";
+import { Resampler } from "./resample.ts";
+import { Lateness, Reserve } from "./reserve.ts";
 
 /** How far ahead a person's audio is scheduled when its stream starts: room relay jitter. */
 const humanPrebufferSeconds = 0.15;
@@ -21,6 +22,9 @@ const humanPrebufferSeconds = 0.15;
 const humanPrebufferStepSeconds = 0.1;
 const humanPrebufferMaxSeconds = 0.6;
 const pcmScheduleLeadSeconds = 0.02;
+
+/** `undefined`: the same rate. */
+const resamplerFor = (from: number, to: number) => (from === to ? undefined : new Resampler(from, to));
 /** How often what is held back is looked at while something is. */
 const HOLD_TICK_MS = 50;
 /** A stream not finished this long after its last scheduled audio is taken as finished. */
@@ -51,6 +55,8 @@ interface ActivePcmStream {
 	lastChunkWallTime: number | undefined;
 	/** What arrived and isn't scheduled yet. */
 	reserve: Reserve;
+	/** To the sound card's rate; none where the speech has it. */
+	resampler: Resampler | undefined;
 	/** Looks at the reserve again while something is held back. */
 	tick: ReturnType<typeof setInterval> | undefined;
 	/** Everything asked for has arrived. */
@@ -64,6 +70,8 @@ export class SpeechPlayback {
 	#audioContext: AudioContext | undefined;
 	#ttsGeneration = 0;
 	#activePcmStream: ActivePcmStream | undefined;
+	/** How late speech came lately: how much of it is there before the next answer starts. */
+	readonly #lateness = new Lateness();
 	/** What plays into the barge-in reference (Pi and people); created with the context. */
 	#reference: AudioNode | undefined;
 	/** People's audio: their bus, and when each one's next chunk starts (on the context's clock). */
@@ -122,6 +130,12 @@ export class SpeechPlayback {
 	/** A stream is open: speech is scheduled or more is expected (pibot's `ttsSpeaking`). */
 	get speaking(): boolean {
 		return this.#activePcmStream !== undefined;
+	}
+
+	/** Milliseconds until what comes next would sound: what is scheduled and what is held back. */
+	get leftMs(): number {
+		const stream = this.#activePcmStream;
+		return stream === undefined ? 0 : (this.#left(stream) + stream.reserve.held) * 1000;
 	}
 
 	#startFaceAmpLoop(analyser: AnalyserNode): () => void {
@@ -184,9 +198,11 @@ export class SpeechPlayback {
 	cancelSpeech(reason: string): void {
 		const was = this.speaking;
 		this.#interruptTtsOnly();
+		// Nothing played: there is no echo to wait for, and the speaker may well go on at once.
+		if (!was) return;
 		this.#deps.onSpeakingChange(false);
 		this.#deps.setMicInputBlockedUntil(Date.now() + 500);
-		if (was) this.#deps.log(`TTS cancelled: ${reason}`);
+		this.#deps.log(`TTS cancelled: ${reason}`);
 	}
 
 	cancelSpeechForBargeIn(): void {
@@ -196,7 +212,7 @@ export class SpeechPlayback {
 		this.#deps.log("TTS cancelled: barge-in");
 	}
 
-	startPcmStream(sampleRate: number): void {
+	startPcmStream(sampleRate: number, voice = ""): void {
 		this.#interruptTtsOnly();
 		const context = this.context();
 		void context.resume();
@@ -219,12 +235,26 @@ export class SpeechPlayback {
 		compressor.release.value = 0.12;
 		const output = context.createGain();
 		output.gain.value = 0.98;
+		const level = context.createGain();
+		if (voice.startsWith("qwen-")) {
+			// The compressor lifts what is quiet by 5 to 7 dB, and with it the noise behind a voice. So Qwen's voices are made as
+			// loud as a whole, and only their loudest moments are held.
+			presence.gain.value = 0;
+			level.gain.value = voice.startsWith("qwen-pipi-") ? 1 : 2;
+			compressor.threshold.value = -4;
+			compressor.knee.value = 0;
+			compressor.ratio.value = 20;
+			compressor.attack.value = 0.002;
+			// It makes up for what it holds, 2.3 dB for everything: taken back.
+			output.gain.value = 0.98 * 0.77;
+		}
 		const analyser = context.createAnalyser();
 		analyser.fftSize = 512;
 		analyser.smoothingTimeConstant = 0.55;
 		highpass.connect(lowpass);
 		lowpass.connect(presence);
-		presence.connect(compressor);
+		presence.connect(level);
+		level.connect(compressor);
 		compressor.connect(output);
 		output.connect(context.destination);
 		if (this.#reference) output.connect(this.#reference);
@@ -236,10 +266,11 @@ export class SpeechPlayback {
 			pendingSources: 0,
 			doneRequested: false,
 			finishResolve: undefined,
-			nodes: [highpass, lowpass, presence, compressor, output, analyser],
+			nodes: [highpass, lowpass, presence, level, compressor, output, analyser],
 			cleanup: this.#startFaceAmpLoop(analyser),
 			lastChunkWallTime: undefined,
-			reserve: new Reserve(sampleRate),
+			reserve: new Reserve(sampleRate, this.#lateness),
+			resampler: resamplerFor(sampleRate, context.sampleRate),
 			tick: undefined,
 			settled: false,
 			chunks: 0,
@@ -262,7 +293,8 @@ export class SpeechPlayback {
 			// Another voice's engine: what came before goes first.
 			stream.settled = true;
 			this.#schedule(stream);
-			stream.reserve = new Reserve(rate);
+			stream.reserve = new Reserve(rate, this.#lateness);
+			stream.resampler = resamplerFor(rate, this.#audioContext?.sampleRate ?? rate);
 		}
 		// More audio after the end was asked for: the stream goes on (the next sentence arrived in time).
 		stream.doneRequested = false;
@@ -303,7 +335,9 @@ export class SpeechPlayback {
 		const dry = reserve.dry;
 		const samples = reserve.take(this.#left(stream), !stream.settled);
 		if (reserve.dry > dry)
-			this.#deps.log(`PCM ran dry (${reserve.dry}): held back until ${reserve.waiting?.toFixed(1)} s are there`);
+			this.#deps.log(
+				`PCM ran dry (${reserve.dry})${reserve.waiting === undefined ? "" : `: held back until ${reserve.waiting.toFixed(1)} s are there`}`,
+			);
 		if (samples !== undefined) this.#play(stream, samples, reserve.rate);
 		if (reserve.held > 0) stream.tick ??= setInterval(() => this.#schedule(stream), HOLD_TICK_MS);
 		else {
@@ -313,9 +347,14 @@ export class SpeechPlayback {
 	}
 
 	/** Plays `samples` right after what is scheduled. */
-	#play(stream: ActivePcmStream, samples: Float32Array<ArrayBuffer>, rate: number): void {
+	#play(stream: ActivePcmStream, given: Float32Array<ArrayBuffer>, givenRate: number): void {
 		const audioContext = this.#audioContext;
 		if (!audioContext) return;
+		const { resampler } = stream;
+		// The last of it: nothing waits for more.
+		const samples = resampler?.push(given, stream.settled && stream.reserve.held === 0) ?? given;
+		if (samples.length === 0) return;
+		const rate = resampler === undefined ? givenRate : audioContext.sampleRate;
 		const audioBuffer = audioContext.createBuffer(1, samples.length, rate);
 		audioBuffer.copyToChannel(samples, 0);
 		const source = audioContext.createBufferSource();
@@ -327,7 +366,10 @@ export class SpeechPlayback {
 			stream.pendingSources--;
 			this.#maybeFinishPcmStream(stream);
 		};
-		const startAt = Math.max(stream.nextPlayTime ?? 0, audioContext.currentTime + pcmScheduleLeadSeconds);
+		// On a sample of the sound card's: between two, the browser would make each one anew.
+		const card = audioContext.sampleRate;
+		const at = Math.max(stream.nextPlayTime ?? 0, audioContext.currentTime + pcmScheduleLeadSeconds);
+		const startAt = Math.round(at * card) / card;
 		source.start(startAt);
 		stream.nextPlayTime = startAt + audioBuffer.duration;
 		this.#armWatchdog(stream, audioContext);

@@ -1,3 +1,43 @@
+## [0.4.0] - 2026-12-31
+
+### Added
+
+- **Dictation**, beside voice mode: tap the microphone with the lines of text. What you say is sent as your message, nothing is
+  read aloud, and the agent answers in writing. The waveform is voice mode, as before. While either is on, the orb shows it
+  and ends it, and the microphone mutes and unmutes.
+- **Both on the start page, too**: your first words make the session, and it goes on there.
+- **Smart end of speech**, in Global's Settings → Speech service: what you say is sent when you sound finished, not while you
+  only think. **Fixed pause** stays the default. Your settings → Voice keep a pause for each. A small model (21 MB) hears
+  the end; it comes with speech recognition, by itself where that is there already.
+- **Ten more voices for Qwen**, Female 1 to 5 and Male 1 to 5, each in German, English, Spanish, French, Italian, Portuguese,
+  Russian, Japanese and Korean. The list shows one language at a time. The use restrictions of Supertonic's licence apply to them.
+- **A place's own Speech service**: a project, a session or a game lab can speak with a model and a voice of its own. In the
+  place's Settings → Speech service, tap **Override here**. Until you choose, it speaks as Global does. Downloads and where the
+  speech server runs stay in Global.
+- **Speech for other plugins**: their server code finds the Speech service of a place and opens voice rooms with it
+  (`contract.server.ts`).
+
+### Changed
+
+- Voice mode and dictation stay on when the plugin is updated or the page is loaded again: they go on by themselves, with the
+  rest of the answer that was being read.
+- What you break off in the middle ("No, I think um") waits for up to 10 seconds of silence, and goes with what you say next.
+- You can speak for as long as you like. After 30 seconds any short breath used to send what you had said so far.
+- When two people listen to Qwen at once, their answers take turns, and whoever hears nothing yet comes first. Supertonic doesn't
+  wait for Qwen, and both stay loaded while both are in use.
+- Speech starts sooner where it comes fast and evenly.
+- On a laptop's battery Qwen uses fewer processor cores for what it makes ahead, where the machine is fast enough for that.
+- Qwen's engine is faster on Macs with an Apple chip. The model and Pipi stay the same.
+- The server's log says why each thing you said was sent, never what it was, and who deleted a voice.
+
+### Fixed
+
+- Qwen's speech is clean: the browser added a low noise to it as long as it spoke, and quiet parts were lifted.
+- The agent's own first words ("Sure.", "Okay."), heard back from a loudspeaker, are no longer taken for yours.
+- Coughs and throat clearing are seldom sent as "Yeah." or "Okay." any more, and seldom interrupt an answer.
+- Whoever interrupts the agent is no longer cut off sooner than otherwise, and the microphone hears what you say right after a
+  message was sent.
+
 ## [0.3.0]
 
 ### Added

@@ -1,5 +1,6 @@
-// What speaks on this Pi, for everyone: the model, and the voice of that model. The main part of the Speech service's page
-// in Global's Settings. A model that isn't there has its size and Download in its row, and its progress; one that is there
+// What speaks: the model, and the voice of that model. The main part of the Speech service's page, in Global's Settings
+// (`Models`) for everyone, and in those of a place that has a Speech service of its own (`PlaceModels`), where only what
+// is there can be chosen, or that it speaks as Global's does. In Global's: A model that isn't there has its size and Download in its row, and its progress; one that is there
 // is chosen by a tap. Below, the chosen model's voices, each to hear and to choose; Qwen's are made of recordings.
 
 import { Button, IconButton, Link, Radio } from "@earendil-works/elanor-react";
@@ -9,16 +10,29 @@ import {
 	DeleteIcon,
 	ErrorLine,
 	type Held,
+	PickRow,
+	RowList,
+	type ThingSettingsProps,
 	useAction,
 	useMessages,
 	useSheet,
 } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useState } from "react";
 import { AddVoice } from "./add-voice.tsx";
-import { adopted, languagesOf, modelOf, offerOf, resolved, voiceOf } from "./choice.ts";
-import { type Model, PARTS, type Part, SPEAKERS, type VoiceService } from "./contract.ts";
+import { adopted, inLanguage, languageOf, languagesOf, modelOf, offerOf, resolved, voiceOf } from "./choice.ts";
+import {
+	type Ends,
+	type Model,
+	PARTS,
+	type Part,
+	SPEAKERS,
+	type Speaker,
+	type SpeechKind,
+	type VoiceService,
+} from "./contract.ts";
 import { DownloadList, LICENCES, lineOf, NAMES, useEnd } from "./downloads.tsx";
 import { PlayIcon } from "./icons.tsx";
+import { ENDS_MODEL } from "./licences.ts";
 import { messages } from "./messages.ts";
 import { playSample, stopSample, useSample } from "./page-fetch.ts";
 import { isBusy, presentIn } from "./parts.ts";
@@ -33,11 +47,128 @@ type Service = Held<typeof VoiceService, typeof MODELS_READ>;
 /** The sheet that adds a voice. */
 const ADD = "badlogic.voice.add";
 
-export function Models({ service }: { readonly service: Service }) {
+/** The thing of a Speech service, as its page holds it. */
+type SpeechHeld = Pick<ThingSettingsProps<typeof SpeechKind, readonly ["global", "speaker"]>["held"], "can" | "data">;
+
+/** Chooses what speaks for a Speech service; nothing for who may not. */
+type Choose = SpeechHeld["can"]["manage"];
+
+/** The voice a model first speaks in, chosen by a reader of `language`: one of their language, else the first. */
+function firstVoice(part: Part, service: Service, speaker: Speaker | null, language: string) {
+	if (part !== "qwen" || speaker?.qwen) return {};
+	const own = service.data.voices?.qwen?.voices.find((each) => each.language === language);
+	return own === undefined ? {} : { voice: own.id };
+}
+
+/** What speaks at one place: as Global's, or a model that is there and a voice of it; Global's own, only to read there. */
+export function PlaceModels({
+	service,
+	held,
+	choose,
+}: {
+	readonly service: Service;
+	readonly held: SpeechHeld;
+	readonly choose: Choose;
+}) {
+	const { t, locale } = useMessages(messages);
+	const mine = (locale ?? navigator.language).slice(0, 2);
+	const { voices, parts, setup } = service.data;
+	const { speaker, global } = held.data;
+	const action = useAction(choose);
+	const { speaking } = useSpeaking();
+	const here = SPEAKERS.filter((part) => offerOf(voices, part) !== undefined);
+	if (setup.state !== "ready" || voices === null) return <p className={styles.itemLine}>{t("placeUnset")}</p>;
+	const model = speaker === null && !global ? undefined : modelOf(voices, speaker);
+	const pick = (choice: Parameters<NonNullable<Choose>["choose"]>[0]) =>
+		void action.overlap(async (ctx) => choose?.choose(choice, ctx));
+	return (
+		<div className={styles.list} data-voice-models="place">
+			<h3 className={styles.group}>{t("model")}</h3>
+			{[...(global ? [] : [undefined]), ...here].map((part) => {
+				const name = part === undefined ? t("asGlobal") : NAMES[part];
+				return (
+					<div className={styles.item} data-voice-model={part ?? "global"} key={part ?? ""}>
+						{/* biome-ignore lint/a11y/noLabelWithoutControl: the radio inside is the kit's. */}
+						<label className={styles.itemMain}>
+							<Choice
+								chosen={model === part}
+								disabled={choose === undefined}
+								label={name}
+								name="model"
+								onChoose={() =>
+									pick(
+										part === undefined
+											? { model: null }
+											: { model: part, ...firstVoice(part, service, speaker, mine) },
+									)
+								}
+							/>
+							<span className={styles.itemWords}>
+								<span className={styles.itemName}>{name}</span>
+								{part === undefined ? null : (
+									<span className={styles.itemLine}>{t(lineOf(part, parts[part]))}</span>
+								)}
+							</span>
+						</label>
+					</div>
+				);
+			})}
+			<ErrorLine text={action.error} />
+			{model === undefined ? null : (
+				<VoiceRows
+					choose={choose}
+					key={model}
+					model={model}
+					place
+					service={service}
+					speaker={speaker}
+					speaking={speaking}
+				/>
+			)}
+		</div>
+	);
+}
+
+/** What ends an utterance, for the whole Pi. */
+export function EndRows({ ends, choose }: { readonly ends: Ends; readonly choose: Choose }) {
+	const { t } = useMessages(messages);
+	const action = useAction(choose);
+	const all = [
+		{ id: "pause", name: t("endsPause"), line: t("endsPauseLine") },
+		{ id: "smart", name: t("endsSmart"), line: t("endsSmartLine") },
+	] as const;
+	return (
+		<div className={styles.list} data-voice-ends={ends}>
+			<h3 className={styles.group}>{t("ends")}</h3>
+			{all.map(({ id, name, line }) => (
+				<div className={styles.item} data-voice-end={id} key={id}>
+					{/* biome-ignore lint/a11y/noLabelWithoutControl: the radio inside is the kit's. */}
+					<label className={styles.itemMain}>
+						<Choice
+							chosen={ends === id}
+							disabled={choose === undefined}
+							label={name}
+							name="ends"
+							onChoose={() => void action.overlap(async (ctx) => choose?.setEnds({ ends: id }, ctx))}
+						/>
+						<span className={styles.itemWords}>
+							<span className={styles.itemName}>{name}</span>
+							<span className={styles.itemLine}>{line}</span>
+						</span>
+					</label>
+				</div>
+			))}
+			<ErrorLine text={action.error} />
+		</div>
+	);
+}
+
+/** What speaks in Global, and so wherever nothing nearer says otherwise. */
+export function Models({ service, choose }: { readonly service: Service; readonly choose: Choose }) {
 	const { t, locale } = useMessages(messages);
 	const mine = (locale ?? navigator.language).slice(0, 2);
 	const { voices, speaker, manage, parts, setup } = service.data;
-	const action = useAction(service);
+	const action = useAction(choose);
 	const { speaking, old } = useSpeaking();
 	const speaks = modelOf(voices, speaker);
 	/** The model whose voices are shown: the one chosen, though it may have no voice yet. */
@@ -49,10 +180,10 @@ export function Models({ service }: { readonly service: Service }) {
 	const first = manage ? adopted(voices, speaker, old) : undefined;
 	const adopt = first === undefined ? "" : `${first.model} ${first.voice}`;
 	const { overlap } = action;
-	const { choose } = service.plain;
 	useEffect(() => {
 		const [of, voice] = adopt.split(" ");
-		if (voice !== undefined) void overlap((ctx) => choose({ model: of as Model, voice }, ctx));
+		if (voice !== undefined && choose !== undefined)
+			void overlap((ctx) => choose.choose({ model: of as Model, voice }, ctx));
 	}, [adopt, overlap, choose]);
 	// Nothing speaks yet: what to download, all at once, as at the first tap on the microphone.
 	if (!usable) return parts.parakeet.state === "none" ? null : <DownloadList service={service} />;
@@ -65,13 +196,8 @@ export function Models({ service }: { readonly service: Service }) {
 					going={going}
 					key={part}
 					onChoose={() => {
-						// Its first voice: one in the language of whoever chooses.
-						const own =
-							part === "qwen" && !speaker?.qwen
-								? voices?.qwen?.voices.find((each) => each.language === mine)
-								: undefined;
-						const choice = own === undefined ? { model: part } : { model: part, voice: own.id };
-						void action.overlap((ctx) => service.plain.choose(choice, ctx));
+						const choice = { model: part, ...firstVoice(part, service, speaker, mine) };
+						void action.overlap(async (ctx) => choose?.choose(choice, ctx));
 					}}
 					part={part}
 					service={service}
@@ -80,7 +206,14 @@ export function Models({ service }: { readonly service: Service }) {
 			<ModelRow chosen={false} going={going} part="parakeet" service={service} />
 			<ErrorLine text={action.error} />
 			{present.includes(model) ? (
-				<VoiceRows key={model} model={model} service={service} speaking={speaking} />
+				<VoiceRows
+					choose={choose}
+					key={model}
+					model={model}
+					service={service}
+					speaker={speaker}
+					speaking={speaking}
+				/>
 			) : null}
 		</div>
 	);
@@ -239,42 +372,73 @@ function Choice({
 	);
 }
 
-/** The voices of `model`: a tap chooses one for everyone and lets it speak, the button only lets it speak. */
+/** The voices of `model`: a tap chooses one and lets it speak, the button only lets it speak. In Global also made and deleted. */
 function VoiceRows({
 	model,
 	service,
+	speaker,
 	speaking,
+	choose: chooser,
+	place = false,
 }: {
 	readonly model: Model;
 	readonly service: Service;
+	readonly speaker: Speaker | null;
+	readonly choose: Choose;
+	readonly place?: boolean;
 	readonly speaking: ReturnType<typeof useSpeaking>["speaking"];
 }) {
-	const { t } = useMessages(messages);
-	const { voices, speaker, manage } = service.data;
+	const { t, locale } = useMessages(messages);
+	const { voices } = service.data;
+	const manage = service.data.manage && !place;
 	const sheet = useSheet();
-	const action = useAction(service);
+	const action = useAction(chooser);
 	const [deleting, setDeleting] = useState<{ readonly id: string; readonly name: string }>();
 	const playing = useSample();
 	const offer = offerOf(voices, model);
 	const chosen = voiceOf(voices, speaker, model);
-	const all = offer?.voices ?? [];
+	/** The languages there are recordings in: one is shown at a time, that of the voice chosen at first. */
+	const recorded = languagesOf(offer).filter(({ id }) => inLanguage(offer, id).length > 0);
+	const mine = (locale ?? navigator.language).slice(0, 2);
+	const [shown = [languageOf(offer, chosen), mine, "en"].find((id) => recorded.some((each) => each.id === id)), show] =
+		useState<string>();
+	const one = recorded.length > 1 && shown !== undefined;
+	// Those somebody added come first.
+	const all = one ? [...inLanguage(offer, ""), ...inLanguage(offer, shown)] : (offer?.voices ?? []);
 	// A sample ends with the page.
 	useEffect(() => stopSample, []);
 	const play = (voice: string) => {
-		const as = resolved(voices, { model, supertonic: "", qwen: "", [model]: voice }, speaking);
+		// A recording speaks its own language best.
+		const own = languageOf(offer, voice);
+		const as = resolved(
+			voices,
+			{ model, supertonic: "", qwen: "", [model]: voice },
+			own ? { ...speaking, language: own } : speaking,
+		);
 		playSample({ ...as, voice });
 	};
-	const choose = (voice: string) => void action.overlap((ctx) => service.plain.choose({ model, voice }, ctx));
+	const choose = (voice: string) => void action.overlap(async (ctx) => chooser?.choose({ model, voice }, ctx));
 	return (
 		<>
 			<h3 className={styles.group}>{t("voice")}</h3>
+			{one ? (
+				<RowList>
+					<PickRow
+						data={{ "data-voice-shown": shown }}
+						label={t("language")}
+						onPick={show}
+						options={recorded.map(({ id, name }) => ({ value: id, label: name }))}
+						value={shown}
+					/>
+				</RowList>
+			) : null}
 			{all.map((each) => (
 				<div className={styles.item} data-voice-row={each.id} key={each.id}>
 					{/* biome-ignore lint/a11y/noLabelWithoutControl: the radio inside is the kit's. */}
 					<label className={styles.itemMain}>
 						<Choice
 							chosen={chosen === each.id}
-							disabled={!manage}
+							disabled={chooser === undefined}
 							label={each.name}
 							name="voice"
 							onChoose={() => {
@@ -345,6 +509,10 @@ export function Licences() {
 					</Link>
 				</span>
 			))}
+			{" · "}
+			<Link href={ENDS_MODEL} rel="noopener noreferrer" style={{ fontSize: "inherit" }} target="_blank">
+				DuplexTurn
+			</Link>
 		</span>
 	);
 }

@@ -11,7 +11,7 @@
 	position: relative;
 }
 
-.mute[aria-pressed="true"] {
+.mute[data-voice-mute="on"] {
 	color: var(--semantic-color-text-negative);
 }
 
@@ -45,6 +45,11 @@
 		transform 70ms linear,
 		box-shadow 70ms linear,
 		background 300ms;
+}
+
+/* The light says that it is on: no pressed square behind it. */
+.button[data-voice-button="on"]::before {
+	background: none;
 }
 
 .orb[data-phase="listening"] {
@@ -331,6 +336,11 @@
 	display: flex;
 	flex-direction: column;
 	gap: 1.5rem;
+}
+
+/* In a place, the rows about where it comes from stand right above it. */
+.page[data-speech-settings="place"] {
+	padding-block-start: 1rem;
 }
 
 .itemMain[data-plain] {

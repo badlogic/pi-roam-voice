@@ -107,6 +107,9 @@ export async function makeVoice(voice: {
 	return (await answerOf<{ voice: string }>(VOICE_PATH, body, "application/json")).voice;
 }
 
+/** How long the server may take to answer a batch of the log. */
+const LOG_MS = 15_000;
+
 /** Sends a batch of the voice log to the server's log (`keepalive`: a batch sent as the page goes still arrives). */
 export async function sendLog(batch: LogBatch): Promise<void> {
 	const reply = await fetch(LOG_PATH, {
@@ -114,6 +117,8 @@ export async function sendLog(batch: LogBatch): Promise<void> {
 		headers: { ...signedIn(), "Content-Type": "application/json" },
 		body: JSON.stringify(batch),
 		keepalive: true,
+		// One that never comes back would keep all later ones waiting.
+		signal: AbortSignal.timeout(LOG_MS),
 	});
 	// A refusal is final; a server error is tried again.
 	if (reply.status >= 500) throw new Error(`HTTP ${reply.status}`);

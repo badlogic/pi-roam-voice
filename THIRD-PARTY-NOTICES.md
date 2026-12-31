@@ -4,8 +4,8 @@ The plugin and its speech server are under the [MIT licence](LICENSE). It covers
 licences.
 
 The plugin's own speech server (`bin/pi-speech-*`, source in `speech/`) uses the models and software below. The large
-models are not part of this package: the server downloads them from Hugging Face, Supertonic and Parakeet when somebody
-chooses "On this machine", Qwen3-TTS only when an admin downloads it. It converts them only in memory (most of
+models are not part of this package: the server downloads them from Hugging Face once an admin has chosen them; DuplexTurn Nano
+comes with Parakeet. It converts them only in memory (most of
 Supertonic to 8 bits, on processors fast at that).
 
 ## Supertonic 3: the voices
@@ -43,6 +43,16 @@ The voice "Pipi" (`speech/crates/server/assets/voices/pipi-de.json` and `pipi-en
 [ElevenLabs](https://elevenlabs.io), and is shared by him. The file holds what Qwen3-TTS needs of ten seconds of it in German
 and ten in English, and the words said in them, not the recordings.
 
+## Female 1 to 5 and Male 1 to 5: ten voices for Qwen
+
+These voices (`speech/crates/server/assets/voices/premade.bin`, inside the executables) were made with Supertonic 3 by
+Supertone Inc.: its ten voices said some ten seconds in each of nine languages, and the noise between the words was taken out of the
+recordings. The file holds what Qwen3-TTS needs of that, and
+the words said, not the recordings. The use restrictions of Supertonic 3's licence, BigScience Open RAIL-M (section III and
+Attachment A, whole in [licenses/supertonic-3-OpenRAIL-M.txt](licenses/supertonic-3-OpenRAIL-M.txt)), apply to these voices too:
+whoever uses or passes them on has to keep to them and pass them on. Among them: no harm to minors, no
+impersonating others, no discrimination, no medical advice, and saying that a machine speaks where the speech is published.
+
 ## Parakeet TDT 0.6B v3: speech to text
 
 "[Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)" by NVIDIA Corporation, licensed under
@@ -52,6 +62,14 @@ to the GGUF format and quantized to 8 bits by [handy-computer](https://huggingfa
 [handy-computer/parakeet-tdt-0.6b-v3-gguf](https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf), commit
 `d8d8c32cb2017c57e5307767343e97870f8a7f53`. It comes as it is, without warranties (section 5 of the licence).
 NVIDIA does not endorse this plugin.
+
+## DuplexTurn Nano: whether somebody has finished speaking
+
+[DuplexTurn](https://github.com/rittim/DuplexTurn) Nano v2.1, Apache 2.0, from
+[neilonix88/DuplexTurn](https://huggingface.co/neilonix88/DuplexTurn), commit `9083f0c1e10cd5409970276155f318883be490cc`; downloaded
+with the recognizer, unchanged. Built on OpenAI's Whisper base (MIT). Its makers name their training data, and the terms some of it came
+with, in their [notices](https://github.com/rittim/DuplexTurn/blob/main/THIRD_PARTY_NOTICES.md). "Developed using Basis
+Conversations 1500, published by Basis".
 
 ## Silero VAD 6.3: where speech begins and ends
 

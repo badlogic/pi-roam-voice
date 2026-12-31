@@ -16,26 +16,41 @@ import {
 	nul,
 	PI_WORKSPACE,
 	type PiRoamPrincipal,
+	type Reference,
+	type Self,
 	type SessionId,
 	str,
 	type ThingId,
+	ThingsList,
 	union,
 	until,
+	type Watchable,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
-import { callerKey, callerOfPrincipal, givesTo, SessionAccess, thingServer } from "@earendil-works/pi-roam/v1/server";
+import {
+	callerKey,
+	callerOfPrincipal,
+	givesTo,
+	SessionAccess,
+	Things,
+	thingServer,
+} from "@earendil-works/pi-roam/v1/server";
 import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import {
 	ENGINE,
+	type Ends,
 	type OwnProgress,
 	PartStates,
 	QWEN,
 	ROOM_PATH,
 	ServiceFailure,
 	Setup,
+	type Speaker,
+	SpeakerAt,
 	type SpeechId,
 	SpeechKind,
+	START_PATH,
 	TOKEN_PATH,
 	VoiceService,
 	Voices,
@@ -44,7 +59,7 @@ import { OwnSpeech, ownAddress } from "./own-speech.ts";
 import { chosen, isBusy, isUsable, NO_PARTS, partsOf, presentIn, together } from "./parts.ts";
 import { voicePlugin } from "./plugin.ts";
 import { askServer, isOurs, reasonOf } from "./server-check.ts";
-import { VoiceStore } from "./store.ts";
+import { MOST, VoiceStore } from "./store.ts";
 
 /** How long a token drop's address takes a token. */
 const DROP_MS = 5 * 60_000;
@@ -287,6 +302,24 @@ export async function transcriptOf(speech: SpeechAddress, audio: Uint8Array, ctx
 	return String(((await reply.json()) as { text?: unknown }).text ?? "");
 }
 
+/** What ends an utterance on this Pi, live. */
+export function endsNow(
+	self: Pick<Self, "liveQuery" | "derive">,
+	store: Reference<typeof VoiceStore>,
+): Watchable<Ends> {
+	return self.derive([self.liveQuery(store.endings.all, {}, { first: 1 })], ([{ rows }]) => rows[0]?.ends ?? "pause");
+}
+
+/** What speaks for `speech`, from the rows of all: its own choice, else Global's (`pi`). */
+export function speakerOf(
+	rows: readonly (Speaker & { readonly speech: string })[],
+	speech: string,
+	pi: string,
+): Speaker | null {
+	const row = rows.find((each) => each.speech === speech) ?? rows.find((each) => each.speech === pi);
+	return row === undefined ? null : { model: row.model, supertonic: row.supertonic, qwen: row.qwen };
+}
+
 /** Makes a voice of a recording (a WAV file in base64) of somebody saying `text`, and has it speak: its id. */
 export async function makeVoice(
 	speech: SpeechAddress,
@@ -435,7 +468,8 @@ export function serveSpeech(host: FacetHost<PiRoamPrincipal>): void {
 				),
 			);
 			const person = principal.kind === "person" ? principal.person : "";
-			const speakers = self.liveQuery(store.speakers.all, {}, { first: 1 });
+			const speakers = self.liveQuery(store.speakers.all, {}, { first: MOST });
+			const addresses = self.liveQuery(store.speeches.all, {}, { first: 1 });
 			/** Asks the speech server for something about its parts, for a person who may manage the service. */
 			const change = async (path: string, method: string, ctx: Ctx, body?: unknown) => {
 				await managedBy(ctx);
@@ -458,19 +492,10 @@ export function serveSpeech(host: FacetHost<PiRoamPrincipal>): void {
 			return {
 				configured: state.configured,
 				voices: state.voices,
-				speaker: self.derive(
-					[speakers],
-					([
-						{
-							rows: [row],
-						},
-					]) => (row === undefined ? null : { model: row.model, supertonic: row.supertonic, qwen: row.qwen }),
+				speaker: self.derive([speakers, addresses], ([{ rows }, { rows: at }]) =>
+					speakerOf(rows, at[0]?.speech ?? "", ""),
 				),
-				choose: async ({ model, voice }, ctx) => {
-					const speech = await managedBy(ctx);
-					await store.speak({ speech, model, voice: voice ?? "" }, ctx);
-					return null;
-				},
+				ends: endsNow(self, store),
 				parts: self.derive([state.parts, manage], ([now, may]) => (may ? now : withoutProblems(now))),
 				download: async ({ parts }, ctx) => {
 					const speech = await managedBy(ctx);
@@ -515,6 +540,7 @@ export function serveSpeech(host: FacetHost<PiRoamPrincipal>): void {
 					await managedBy(ctx);
 					const speech = await usableSpeech(ctx);
 					if (speech === undefined) throw forbidden("badlogic.voice: the speech service isn't ready");
+					console.log(`[badlogic.voice] a voice is deleted, asked by ${person}`);
 					await deleteVoice(speech, voice, ctx);
 					await state.refresh(ctx);
 					return null;
@@ -527,15 +553,31 @@ export function serveSpeech(host: FacetHost<PiRoamPrincipal>): void {
 				stored: self.derive([own.stored, manage], ([bytes, may]) => (may ? bytes : 0)),
 				refresh: (ctx) => state.refresh(ctx),
 				roomUrl: async ({ session, conversation }, ctx) => {
-					// The calling sign-in, not the object's principal: one object serves every sign-in of the person.
-					const signedIn = ctx.principal as PiRoamPrincipal | undefined;
-					if (signedIn?.kind !== "person" || signedIn.signIn === undefined)
-						throw forbidden("badlogic.voice: the voice room needs a person's sign-in");
+					const signIn = signInOf(ctx);
 					if (!(await maySend(session, principal, ctx)))
 						throw forbidden("badlogic.voice: you may not send to this session's agent");
 					const path = `${ROOM_PATH}/${session}/${conversation}`;
-					return (await signIns.urlToken({ signIn: signedIn.signIn, path }, ctx)) as { url: string };
+					return (await signIns.urlToken({ signIn, path }, ctx)) as { url: string };
 				},
+				startUrl: async (_args, ctx) =>
+					(await signIns.urlToken({ signIn: signInOf(ctx), path: START_PATH }, ctx)) as { url: string },
+			};
+		},
+		{ admit: (_params, principal) => constant(principal.kind === "person" ? allow({}) : NOT_PERSON) },
+	);
+
+	host.serve(
+		SpeakerAt,
+		({ workspace }, _principal, _admitted, self) => {
+			const store = self.get(VoiceStore, {});
+			const speakers = self.liveQuery(store.speakers.all, {}, { first: MOST });
+			const addresses = self.liveQuery(store.speeches.all, {}, { first: 1 });
+			// Nearest last: the place's own, or the next one above it.
+			const { list } = self.get(ThingsList, { workspace, kind: SpeechKind.name, from: "" });
+			return {
+				speaker: self.derive([list, speakers, addresses], ([{ rows }, chosen, at]) =>
+					speakerOf(chosen.rows, rows.findLast((row) => !row.hidden)?.thing ?? "", at.rows[0]?.speech ?? ""),
+				),
 			};
 		},
 		{ admit: (_params, principal) => constant(principal.kind === "person" ? allow({}) : NOT_PERSON) },
@@ -549,7 +591,26 @@ export function serveSpeech(host: FacetHost<PiRoamPrincipal>): void {
 			const row = self.liveQuery(store.speeches.one, { speech: thing }, { first: 1 });
 			const ownRow = self.liveQuery(store.own.one, { speech: thing }, { first: 1 });
 			const setups = self.liveQuery(store.setups.all, {}, { first: 1 });
+			const speaker = self.liveQuery(store.speakers.one, { speech: thing }, { first: 1 });
+			// Only Global's has a row of its address, and a say in where the one server runs.
+			const isGlobal = self.derive([row], ([{ rows }]) => rows.length > 0);
+			const inGlobal = () => {
+				if (!isGlobal.value) throw forbidden("badlogic.voice: where it runs is the Speech service's in Global");
+			};
 			return {
+				global: () => isGlobal,
+				speaker: () => self.derive([speaker], ([{ rows }]) => speakerOf(rows, thing, "")),
+				choose: async ({ model, voice }, ctx) => {
+					if (model !== null) await store.speak({ speech: thing, model, voice: voice ?? "" }, ctx);
+					else await store.unspeak({ speech: thing }, ctx);
+					return null;
+				},
+				ends: () => endsNow(self, store),
+				setEnds: async ({ ends }, ctx) => {
+					inGlobal();
+					await store.end({ speech: thing, ends }, ctx);
+					return null;
+				},
 				url: () => self.derive([row], ([{ rows }]) => rows[0]?.url ?? ""),
 				tokenSet: () => self.derive([row], ([{ rows }]) => (rows[0]?.token ?? "") !== ""),
 				own: () =>
@@ -560,22 +621,26 @@ export function serveSpeech(host: FacetHost<PiRoamPrincipal>): void {
 				asked: () => self.derive([ownRow], ([{ rows }]) => rows[0]?.on ?? false),
 				ownProgress: () => self.derive([own.progress], ([value]) => value),
 				setOwn: async ({ own: here }, ctx) => {
+					inGlobal();
 					await store.choose({ speech: thing, here }, ctx);
 					if (here) await own.tryAgain(ctx);
 					await state.refresh(ctx);
 					return null;
 				},
 				setUrl: async ({ url }, ctx) => {
+					inGlobal();
 					await store.setSpeech({ speech: thing, url: normalizeUrl(url), token: null }, ctx);
 					await state.refresh(ctx);
 					return null;
 				},
 				setToken: async ({ token }, ctx) => {
+					inGlobal();
 					await storeToken(thing, token.trim(), ctx);
 					await state.refresh(ctx);
 					return null;
 				},
 				tokenDrop: async () => {
+					inGlobal();
 					const nonce = randomBytes(24).toString("base64url");
 					const expiresAt = Date.now() + DROP_MS;
 					drops.set(nonce, { speech: thing, expiresAt });
@@ -584,12 +649,22 @@ export function serveSpeech(host: FacetHost<PiRoamPrincipal>): void {
 			};
 		},
 		// Older holders bind: later versions only added members.
-		accepts: { 1: {}, 2: {} },
-		making: async ({ thing }, ctx) => {
+		accepts: { 1: {}, 2: {}, 3: {}, 4: {} },
+		making: async ({ thing, workspace }, ctx) => {
+			// One in another place only chooses what speaks there.
+			if (workspace !== (await (await ctx.get(Things, {})).pi({}, ctx))) return;
 			await (await ctx.get(VoiceStore, {})).setSpeech({ speech: thing, url: null, token: null }, ctx);
 		},
 		deleted: async (thing, ctx) => {
 			await (await ctx.get(VoiceStore, {})).clearSpeech({ speech: thing }, ctx);
 		},
 	});
+}
+
+/** The calling sign-in, not the object's principal: one object serves every sign-in of the person. */
+function signInOf(ctx: Ctx) {
+	const signedIn = ctx.principal as PiRoamPrincipal | undefined;
+	if (signedIn?.kind !== "person" || signedIn.signIn === undefined)
+		throw forbidden("badlogic.voice: the voice room needs a person's sign-in");
+	return signedIn.signIn;
 }

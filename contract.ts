@@ -33,6 +33,8 @@ import {
 	str,
 	union,
 	viewer,
+	WorkspaceId,
+	whileFollowed,
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { messages } from "./messages.ts";
@@ -87,10 +89,17 @@ export const SPEAKERS = ["supertonic", "qwen"] as const;
 
 /** Their sizes in bytes, to say before anything is downloaded. */
 export const PART_BYTES: Readonly<Record<Part, number>> = {
-	parakeet: 739_508_576,
+	parakeet: 760_555_950,
 	supertonic: 401_276_744,
 	qwen: 2_017_148_624,
 };
+
+/**
+ * What ends an utterance: `pause`, a fixed pause (each person's `PausePreference`); `smart`, that who speaks sounds
+ * finished, a small model says, and in any case `LongestPreference`. Without that model it is the fixed pause.
+ */
+export const Ends = oneOf("pause", "smart");
+export type Ends = Static<typeof Ends>;
 
 /**
  * How far a part is on the speech server's machine: `none` (no server answers, or an older one), `missing` (not
@@ -205,8 +214,38 @@ const SpeechKindV2 = SpeechKindV1.evolve((e) =>
  * token stays in Secrets). `asked`: somebody chose this machine (`setOwn`); only then it starts and
  * downloads its models: once a person accepted the voices' licence (`VoiceService`'s `setUp`).
  */
-export const SpeechKind = SpeechKindV2.evolve((e) =>
+const SpeechKindV3 = SpeechKindV2.evolve((e) =>
 	e.addState("asked", bool()).changeTick("read", { gives: ["url", "tokenSet", "own", "ownProgress", "asked"] }),
+);
+
+/**
+ * Version 4: one may also live in another place, with a model and a voice of its own, for that place and what is below it
+ * (`global`: false; a game lab's). All share Pi's one server and its downloads: where it runs is Global's alone, and
+ * refused on another. `speaker`: what was chosen for it; null: nothing, it speaks as Global's does.
+ */
+const SpeechKindV4 = SpeechKindV3.evolve(
+	(e) =>
+		e
+			.addState("global", bool())
+			.addState("speaker", union([Speaker, nul()]))
+			.addMethod("choose", obj({ model: union([Model, nul()]), voice: opt(VoiceId) }), nul())
+			.changeTick("read", { gives: ["url", "tokenSet", "own", "ownProgress", "asked", "global", "speaker"] })
+			.changeTick("manage", {
+				gives: ["read", "setUrl", "setToken", "tokenDrop", "setOwn", "choose"],
+			}),
+	// One per place, the nearest counts: made with "Override here", as the sets of agents' tools.
+	{ make: { atLeast: { people: editor, agents: admin } }, override: true },
+);
+
+/** Version 5: what ends an utterance, for the whole Pi (`Ends`); Global's alone, as where it runs. */
+export const SpeechKind = SpeechKindV4.evolve((e) =>
+	e
+		.addState("ends", Ends)
+		.addMethod("setEnds", obj({ ends: Ends }), nul())
+		.changeTick("read", { gives: ["url", "tokenSet", "own", "ownProgress", "asked", "global", "speaker", "ends"] })
+		.changeTick("manage", {
+			gives: ["read", "setUrl", "setToken", "tokenDrop", "setOwn", "choose", "setEnds"],
+		}),
 );
 
 /** The speech service's id. */
@@ -236,7 +275,7 @@ export const NO_URL = "";
  * a conversation's voice room for the calling person, who may send to the conversation's agent.
  */
 export const VoiceService = voicePlugin.remote("service", {
-	version: 8,
+	version: 13,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -252,8 +291,10 @@ export const VoiceService = voicePlugin.remote("service", {
 		/** How many bytes this machine's models take on the disk (0: none; 0 too for who may not manage it). */
 		stored: num(),
 		parts: PartStates,
-		/** What speaks, for everyone; null: nobody chose yet. */
+		/** What speaks in Global; null: nobody chose yet. */
 		speaker: union([Speaker, nul()]),
+		/** What ends an utterance on this Pi. */
+		ends: Ends,
 	},
 	methods: {
 		refresh: method(),
@@ -271,12 +312,22 @@ export const VoiceService = voicePlugin.remote("service", {
 		/** Tries again how fast Qwen is on that machine; uses it although it was too slow. */
 		measureQwen: method(),
 		acceptQwen: method(),
-		/** Has a model speak for everyone, in `voice`, else in the one it had. For whoever may manage the speech service. */
-		choose: method(obj({ model: Model, voice: opt(VoiceId) })),
 		/** Deletes a voice made of a recording. For whoever may manage the speech service. */
 		removeVoice: method(obj({ voice: VoiceId })),
 		roomUrl: method(obj({ session: SessionId, conversation: ConversationKey }), obj({ url: str() })),
+		/** The same before there is a session: a room of the caller's own, for the start page. */
+		startUrl: method(obj({}), obj({ url: str() })),
 	},
+});
+
+/** What speaks at a place: as its nearest Speech service says, else as Global's (null: nobody chose yet). */
+export const SpeakerAt = voicePlugin.remote("speaker", {
+	version: 1,
+	params: { workspace: WorkspaceId },
+	hostAddress: () => Server(),
+	admission: obj({}),
+	// Which service is nearest is told only while somebody looks.
+	state: { speaker: whileFollowed(union([Speaker, nul()])) },
 });
 
 /**
@@ -325,8 +376,18 @@ export const PausePreference = voicePlugin.preference<number>("pause", {
 	default: DEFAULT_PAUSE,
 });
 
+/** With `Ends`' `smart`: the longest a person can pause before what they said is sent, whatever it sounds like. */
+export const LongestPreference = voicePlugin.preference<number>("longest", {
+	version: 1,
+	schema: num({ min: MIN_PAUSE, max: MAX_PAUSE }),
+	default: MAX_PAUSE,
+});
+
 /** `WS <ROOM_PATH>/<session>/<conversation>`: the person's voice room of a conversation (a single-use address). */
 export const ROOM_PATH = voicePlugin.route("room");
+
+/** `WS <START_PATH>`: a voice room of the person's own before there is a session (a single-use address). */
+export const START_PATH = voicePlugin.route("start");
 
 /** `GET <SAMPLE_PATH>?voice&speed&language`: a short sample of a voice as audio/wav, for a signed-in person. */
 export const SAMPLE_PATH = voicePlugin.route("sample");
@@ -350,6 +411,13 @@ export const TOKEN_PATH = voicePlugin.route("token");
 export const SAMPLE_TEXT: Readonly<Record<string, string>> = {
 	de: "Hallo! So klinge ich, wenn ich dir meine Antworten vorlese.",
 	en: "Hi. This is how I sound when I read my answers to you.",
+	es: "¡Hola! Así sueno cuando te leo mis respuestas.",
+	fr: "Bonjour ! Voilà ma voix quand je te lis mes réponses.",
+	it: "Ciao! Ecco la mia voce quando ti leggo le mie risposte.",
+	pt: "Olá! É assim que eu soo quando leio as minhas respostas para você.",
+	ru: "Привет! Вот так я звучу, когда читаю тебе свои ответы.",
+	ja: "こんにちは。答えを読み上げるときは、こんな声です。",
+	ko: "안녕하세요. 답변을 읽어 드릴 때 제 목소리는 이렇습니다.",
 };
 
 /** The longest text one speech request synthesizes: the page sends a sentence or two at a time. */

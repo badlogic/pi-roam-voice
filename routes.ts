@@ -31,6 +31,7 @@ import {
 	VOICE_PATH,
 	VoiceId,
 } from "./contract.ts";
+import { writeLog } from "./page-log.ts";
 import { voicePlugin } from "./plugin.ts";
 import {
 	makeVoice,
@@ -44,16 +45,13 @@ import {
 	usableSpeech,
 	withToken,
 } from "./speech.ts";
+import { MAX_LOG_EVENTS, MAX_LOG_MESSAGE } from "./voice/protocol.ts";
 
 /** The voice and speed of a sample. */
 const SampleVoice = obj({ voice: VoiceId, speed: num({ min: 0.5, max: 2 }) });
 
 /** How many samples are kept (a few voices tried in a row play again at once). */
 const KEPT_SAMPLES = 24;
-
-/** The most events and characters per event a log batch takes. */
-const MAX_LOG_EVENTS = 100;
-const MAX_LOG_MESSAGE = 500;
 
 /** Serves the routes on `host`. */
 export function serveRoutes(host: FacetHost<PiRoamPrincipal>): void {
@@ -176,21 +174,9 @@ async function voice(request: HttpRequest, ctx: Ctx): Promise<HttpResponse> {
 async function log(request: HttpRequest, ctx: Ctx): Promise<HttpResponse> {
 	const principal = ctx.principal as PiRoamPrincipal | undefined;
 	if (principal?.kind !== "person") return { kind: "error", status: 403 };
-	const body = (await request.json(MAX_LOG_EVENTS * (4 * MAX_LOG_MESSAGE + 64) + 1024)) as {
-		client?: unknown;
-		events?: { t?: unknown; message?: unknown }[];
-	} | null;
-	const client = typeof body?.client === "string" ? body.client.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 16) : "";
-	if (!Array.isArray(body?.events) || body.events.length > MAX_LOG_EVENTS)
+	const batch = await request.json(MAX_LOG_EVENTS * (4 * MAX_LOG_MESSAGE + 64) + 1024);
+	if (!writeLog(principal.person, batch))
 		return { kind: "error", status: 400, message: "Expected { client, events: [{ t, message }] }" };
-	const who = principal.person.slice(0, 8);
-	for (const { t, message } of body.events) {
-		if (typeof t !== "number" || typeof message !== "string") continue;
-		const at = Number.isFinite(t) ? new Date(t).toISOString().slice(11, 23) : "?";
-		console.log(
-			`[badlogic.voice ${who} ${client}] ${at} ${message.slice(0, MAX_LOG_MESSAGE).replace(/\p{Cc}/gu, " ")}`,
-		);
-	}
 	return { kind: "json", value: null, status: 200 };
 }
 
