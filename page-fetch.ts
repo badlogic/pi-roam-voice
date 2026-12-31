@@ -107,10 +107,10 @@ export async function makeVoice(voice: {
 	return (await answerOf<{ voice: string }>(VOICE_PATH, body, "application/json")).voice;
 }
 
-/** Sends a batch of the voice log to the server's log (`keepalive`: a batch sent as the page goes still arrives). */
 /** How long the server may take to answer a batch of the log. */
 const LOG_MS = 15_000;
 
+/** Sends a batch of the voice log to the server's log (`keepalive`: a batch sent as the page goes still arrives). */
 export async function sendLog(batch: LogBatch): Promise<void> {
 	const reply = await fetch(LOG_PATH, {
 		method: "POST",
