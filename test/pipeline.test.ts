@@ -9,7 +9,7 @@ import type { ConversationView } from "@earendil-works/pi-roam/v1/web";
 import { responses } from "../voice/answers.ts";
 import { BargeInDetector, Pcm16kResampler } from "../voice/barge-in.ts";
 import { CANDIDATE_START_MS, Interruption, type InterruptionState, isEcho, meaningful } from "../voice/interruption.ts";
-import { bargeInPhase } from "../voice/policy.ts";
+import { bargeInPhase, endNow } from "../voice/policy.ts";
 import { parseRoomFrame } from "../voice/protocol.ts";
 import { Resampler } from "../voice/resample.ts";
 import { Lateness, Reserve } from "../voice/reserve.ts";
@@ -520,6 +520,16 @@ describe("speech at the sound card's rate", () => {
 				worst = Math.max(worst, Math.abs(whole[n]! - 0.5 * Math.sin((2 * Math.PI * 3000 * n) / to)));
 			assert.ok(worst < 1e-4, `${to}: ${worst}`);
 		}
+	});
+});
+
+describe("what ends an utterance", () => {
+	it("is a pause alone while the microphone may hear the agent", () => {
+		const smart = { silence: 2, turn: true, fixed: 0.8 };
+		assert.deepEqual(endNow(smart, true), { silence: 0.8, turn: false });
+		assert.equal(endNow(smart, false), smart);
+		const pause = { silence: 1.2, turn: false };
+		assert.equal(endNow(pause, true), pause);
 	});
 });
 

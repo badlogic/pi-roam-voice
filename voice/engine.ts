@@ -35,7 +35,7 @@ import { responses } from "./answers.ts";
 import { BargeInDetector, type BargeInPhase, Pcm16kResampler } from "./barge-in.ts";
 import { ECHO_TAIL_MS, Interruption } from "./interruption.ts";
 import { SpeechPlayback } from "./playback.ts";
-import { bargeInPhase, echoCancellationFor } from "./policy.ts";
+import { bargeInPhase, ECHO_END_MS, echoCancellationFor, endNow } from "./policy.ts";
 import {
 	AGENT_AUDIO,
 	HUMAN_AUDIO,
@@ -383,8 +383,23 @@ export class VoiceEngine {
 		this.#sendEnds();
 	}
 
+	/** Whether the microphone may hear the agent: as the room was last told what ends an utterance. */
+	#echoes = false;
+	#echoTimer: ReturnType<typeof setTimeout> | undefined;
+
 	#sendEnds(): void {
-		if (this.#ends !== undefined) this.#send({ type: "vad", ...this.#ends });
+		if (this.#ends !== undefined) this.#send({ type: "vad", ...endNow(this.#ends, this.#echoes) });
+	}
+
+	/** The room is told again when the agent's speech begins, and a moment after it ended (`endNow`). */
+	#followSpeech(): void {
+		clearTimeout(this.#echoTimer);
+		const left = this.#spokeAt + ECHO_END_MS - Date.now();
+		const heard = this.#speaking() || left > 0;
+		if (heard && !this.#speaking()) this.#echoTimer = setTimeout(() => this.#followSpeech(), left + 10);
+		if (heard === this.#echoes) return;
+		this.#echoes = heard;
+		if (this.#ends?.turn) this.#sendEnds();
 	}
 
 	/** The room's voice changed (the owner's choice): the room is told. */
@@ -485,6 +500,8 @@ export class VoiceEngine {
 		if (!this.#running) return;
 		this.#log("stop");
 		this.#running = false;
+		clearTimeout(this.#echoTimer);
+		this.#echoes = false;
 		this.#transcripts.clear();
 		this.#release();
 		this.error = undefined;
@@ -1276,6 +1293,7 @@ export class VoiceEngine {
 
 	#update(): void {
 		if (!this.#running) return;
+		this.#followSpeech();
 		const phase: VoicePhase =
 			this.#socket?.readyState !== WebSocket.OPEN
 				? "connecting"
