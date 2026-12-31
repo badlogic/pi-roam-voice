@@ -54,6 +54,7 @@ import {
 	VoiceService,
 } from "../contract.ts";
 import { LICENCE, VoiceStore } from "../store.ts";
+import { OFF_CODE } from "../voice/protocol.ts";
 import { FAKE_WAV, type FakeSpeech, fakeSpeech, OURS, READY } from "./fake-speech.ts";
 import { pluginCopy, withFakeServer } from "./plugin-copy.ts";
 
@@ -503,6 +504,63 @@ describe("a person's voice room", () => {
 			r.socket.close();
 		}
 		assert.notEqual(rooms[0], rooms[1]);
+	});
+
+	it("tells other plugins whether anybody has it on, for its session, muted too, and not by whose room it is", async () => {
+		const door = (await t.host.registry(SpeechDoors, context)).value!;
+		await t.host.root(async (ctx) => {
+			const [anywhere, here, elsewhere] = [
+				await door.watching!({ session }, ctx),
+				await door.watching!({ session, conversation: CONVERSATION }, ctx),
+				await door.watching!({ session, conversation: "2" as ConversationKey }, ctx),
+			];
+			const seen: boolean[] = [];
+			const watch = await anywhere.watch(ctx);
+			watch.start(async (call) => {
+				if (call.kind === "value") seen.push(call.value);
+			});
+			await until(anywhere, (on) => !on, within("nobody", ctx));
+			const open = async (at?: "start") => {
+				const r = await room(anna, at);
+				await r.wait(() => r.texts.some((m) => m.type === "welcome"), "welcome");
+				return r;
+			};
+			// Another plugin's room there is none of the page's.
+			const other = (await door.room(
+				speech as never,
+				"p2-test-other",
+				{ id: "x", name: "X", language: "en" },
+				ctx,
+			))!;
+			await new Promise((resolve) => other.addEventListener("open", resolve, { once: true }));
+			// Two rooms, as of two people or two tabs, and no sound from either: muted.
+			const [first, second] = [await open(), await open()];
+			await until(anywhere, (on) => on, within("on", ctx));
+			await until(here, (on) => on, within("on in the conversation", ctx));
+			assert.equal(elsewhere.value, false);
+			first.socket.close(OFF_CODE, "off");
+			await new Promise((resolve) => setTimeout(resolve, 200));
+			assert.equal(anywhere.value, true, "one is left");
+			// A page loaded again: its room ends by itself and is back.
+			second.socket.close();
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			const third = await open();
+			third.socket.close(OFF_CODE, "off");
+			await until(anywhere, (on) => !on, within("off", ctx));
+			assert.deepEqual(seen.filter((on, n) => on !== seen[n - 1]).slice(-2), [true, false], "without a gap");
+			other.close();
+			// The start page's room counts once it went over to a session.
+			const start = await open("start");
+			assert.equal(anywhere.value, false);
+			start.socket.send(JSON.stringify({ type: "at", session, conversation: CONVERSATION }));
+			await until(here, (on) => on, within("gone over", ctx));
+			start.socket.close();
+			// Closed without a word: false soon after.
+			const closed = Date.now();
+			await until(here, (on) => !on, within("the page is gone", ctx));
+			assert.ok(Date.now() - closed < 7000, String(Date.now() - closed));
+			await watch.stop();
+		}, context);
 	});
 
 	it("is refused for a reader who may not send to the session's agent", async () => {

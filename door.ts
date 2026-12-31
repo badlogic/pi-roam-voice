@@ -24,6 +24,7 @@ import {
 	SpeechKind,
 	type Voices,
 } from "./contract.ts";
+import { Listening } from "./listening.ts";
 import { voicePlugin } from "./plugin.ts";
 import { endsNow, ServiceState, type SpeechAddress, speakerOf, usableSpeech, withToken } from "./speech.ts";
 import { MOST, VoiceStore } from "./store.ts";
@@ -125,6 +126,8 @@ export const DOOR: SpeechDoor = {
 			await store.speak({ speech: made.thing, model: "qwen", voice: voice.id }, ctx);
 		return made.thing;
 	},
+	watching: async ({ session, conversation }, ctx) =>
+		(await ctx.get(Listening, { session, conversation: conversation ?? "" })).on,
 	room: async (speech, room, person, ctx) => {
 		const address = await usableSpeech(ctx);
 		if (address === undefined) return undefined;

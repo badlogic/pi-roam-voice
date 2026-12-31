@@ -43,6 +43,7 @@ import {
 	type LogBatch,
 	MAX_LOG_EVENTS,
 	MAX_LOG_MESSAGE,
+	OFF_CODE,
 	parseRoomFrame,
 	type RoomCommand,
 	type RoomEvent,
@@ -113,6 +114,8 @@ export type VoiceChat = {
 
 /** What an engine is given of the conversation it is in (`VoiceEngine`'s constructor says what each is). */
 export type VoicePlace = {
+	/** The conversation; none on the start page. */
+	readonly at?: { readonly session: string; readonly conversation: string } | undefined;
 	readonly room: VoiceRoom;
 	readonly chat: () => VoiceChat | undefined;
 	readonly settings: () => VoiceSettings;
@@ -408,8 +411,9 @@ export class VoiceEngine {
 	 * Goes over to the conversation its first words made, while it runs: what is answered there is read from the first
 	 * word on. The room stays until its connection ends, so what is being said now isn't cut.
 	 */
-	moveTo({ room, chat, settings, onChange }: VoicePlace): void {
+	moveTo({ at, room, chat, settings, onChange }: VoicePlace): void {
 		this.#log("over to the new session");
+		if (at !== undefined) this.#send({ type: "at", ...at });
 		this.#room = room;
 		this.#chat = chat;
 		this.#settings = settings;
@@ -594,9 +598,11 @@ export class VoiceEngine {
 		};
 	}
 
-	stop(): void {
+	/** `leaving`: it is suspended, or taken over by another engine, not turned off. */
+	stop(leaving = false): void {
 		if (!this.#running) return;
 		this.#log("stop");
+		if (!leaving) this.#socket?.close(OFF_CODE, "off");
 		this.#transcripts.clear();
 		// What was held for more to come was said all the same: now, not some seconds after voice mode is off.
 		this.#forgetUtterances();

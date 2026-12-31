@@ -6,7 +6,8 @@
 // here): it opens the room itself, and has it speak as the service says. It checks no caller: whoever holds it admits
 // their own (as the game lab does: Play on the lab's robot) and tells the room who is talking.
 
-import type { Ctx, Source, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { Ctx, SessionId, Source, Watchable, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import type { Model, Setup, SpeechId } from "./contract.ts";
 import { voicePlugin } from "./plugin.ts";
 
@@ -37,6 +38,19 @@ export type SpeechDoor = {
 	 * the service's model or voice, or what ends an utterance on this Pi, is changed. `undefined` while the server can't be used. The caller closes it.
 	 */
 	room(speech: SpeechId, room: string, person: RoomPerson, ctx: Ctx): Promise<WebSocket | undefined>;
+	/**
+	 * Since 0.4.1 (left out before, `undefined` there): whether voice mode or dictation is on in a session, or in one
+	 * `conversation` of it, for anybody, live: from the tap that turns either on, muted too, to the one that turns it off.
+	 * It is false within some 5 seconds after the page was closed or left the conversation, and within half a minute after
+	 * its connection was lost; a page loaded again and this plugin replaced don't show. Rooms opened by `room` don't count.
+	 *
+	 * It reveals that somebody has the microphone on there, to whoever holds the door; not who, nor how many: a caller that
+	 * only has to be quiet meanwhile needs neither.
+	 */
+	watching?(
+		at: { readonly session: SessionId; readonly conversation?: ConversationKey | undefined },
+		ctx: Ctx,
+	): Promise<Watchable<boolean>>;
 };
 
 /** The door, the voice plugin's one contribution; `undefined` while it isn't there. */

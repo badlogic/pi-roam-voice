@@ -170,6 +170,13 @@ makes a place one of its own, `room` opens a voice room that speaks as the servi
 hands out no address and no token. It checks no caller: whoever holds it admits their own. Look it up when you need it instead
 of depending on this plugin; where this plugin isn't there, there is no door.
 
+`watching({ session, conversation? }, ctx)` (since 0.4.1) answers a watchable `true` or `false`: whether voice mode or dictation
+is on there, in the session or in one conversation of it, for anybody, live. Muted is still on. It is false at once when the last one turns
+it off, within some 5 seconds after the page was closed or left the conversation, and within half a minute after its
+connection was lost; a page loaded again and an update of this plugin don't show. Rooms that plugins open through the door don't
+count. It tells whoever holds the door that somebody has the microphone on there, not who. On an older version of this plugin
+`watching` is `undefined`.
+
 ## Design
 
 - **Its own speech server is a process of the Pi's server** (`own-process.ts`), never of a session's worker, held from the
@@ -207,7 +214,7 @@ of depending on this plugin; where this plugin isn't there, there is no door.
 | File | What |
 | --- | --- |
 | `contract.ts` | the Speech service kind, the speech service tools, `VoiceService`, `VoiceMode`, the preferences, the routes |
-| `contract.server.ts`, `door.ts` | speech for other plugins' server code: `at`, `look`, `give`, `room` |
+| `contract.server.ts`, `door.ts` | speech for other plugins' server code: `at`, `look`, `give`, `room`, `watching` |
 | `store.ts` | the speech service's address and token handle, whether it runs on this machine, what is downloaded, what speaks, and what ends an utterance |
 | `server-check.ts` | whether a pi-speech, new enough, answers at an address |
 | `own-process.ts`, `own-speech.ts` | the plugin's own speech server: kept running, its download followed |
@@ -218,6 +225,7 @@ of depending on this plugin; where this plugin isn't there, there is no door.
 | `THIRD-PARTY-NOTICES.md`, `licenses/` | the models' and libraries' licences |
 | `speech.ts` | the kind's server, the service's voices, the token drop, `VoiceService` |
 | `bridge.ts` | the voice room's socket, bridged to the service's `/room` |
+| `listening.ts` | where voice mode or dictation is on now, for other plugins |
 | `routes.ts` | a voice's sample, the voice log, the token drop's address |
 | `page-log.ts` | the page's voice log in the server's log |
 | `worker.ts` | `VoiceMode` on the session's worker, the `voice` prompt section and the agents' tools |

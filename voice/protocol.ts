@@ -11,11 +11,16 @@ export type UtteranceEnd = { readonly silence: number; readonly turn: boolean; r
 export type RoomCommand =
 	| { type: "reset" }
 	| ({ type: "vad" } & UtteranceEnd)
+	/** The conversation a room of the start page went over to: the bridge keeps it. */
+	| { type: "at"; session: string; conversation: string }
 	/** The page's log, which the bridge keeps. */
 	| ({ type: "log" } & LogBatch)
 	| { type: "config"; voice?: string; speed?: number; language?: string }
 	| { type: "speak"; id: string; text: string }
 	| { type: "cancel"; id?: string };
+
+/** How the page closes a room that was turned off by a tap: it doesn't come back. */
+export const OFF_CODE = 4000;
 
 /** The longest text one speech request synthesizes. */
 export const MAX_SPEAK_TEXT = 2000;

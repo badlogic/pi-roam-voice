@@ -17,6 +17,7 @@ import {
 	VoicePreference,
 } from "./contract.ts";
 import { DOOR, serveDoor } from "./door.ts";
+import { serveListening } from "./listening.ts";
 import { serveOwnSpeech } from "./own-speech.ts";
 import { voicePlugin } from "./plugin.ts";
 import { serveRoutes } from "./routes.ts";
@@ -33,6 +34,7 @@ export default defineFacet((host, self) => {
 	serveSpeech(host);
 	serveDoor(host);
 	serveBridge(host);
+	serveListening(host);
 	serveRoutes(host);
 	self.contribute(SpeechDoors, DOOR);
 	self.contribute(Preferences, [VoicePreference, SpeakingPreference, PausePreference, LongestPreference]);

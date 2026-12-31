@@ -130,7 +130,7 @@ function othersRunning(key: string, engine: VoiceEngine): boolean {
 
 /** Stops the other engines of conversation `key`: one microphone and one playback per conversation. */
 function stopOthers(key: string, engine: VoiceEngine): void {
-	for (const other of all.get(key) ?? []) if (other !== engine) other.stop();
+	for (const other of all.get(key) ?? []) if (other !== engine) other.stop(true);
 }
 
 /** What a composer's engine is kept by: its conversation, or the start page; none in a session that has none yet. */
@@ -484,6 +484,7 @@ function useVoiceEngine({
 	);
 	const place = useMemo<VoicePlace>(
 		() => ({
+			at: session === undefined || conversation === undefined ? undefined : { session, conversation },
 			room: {
 				address: async () => {
 					const service = now.current.serviceHeld;
@@ -555,7 +556,7 @@ function useVoiceEngine({
 			removeEventListener("pagehide", leave);
 			if (start !== undefined) remembered.delete(key);
 			if (start?.text !== undefined && engine.running) moveOut(engine, start.text, live.changed);
-			else engine.stop();
+			else engine.stop(true);
 			if (live.engines.get(key) === engine) live.engines.delete(key);
 			mine.delete(engine);
 			if (mine.size === 0) all.delete(key);
