@@ -4,7 +4,7 @@
 #
 # A tag v<version> also publishes it: a commit of the package, and nothing else, on the `release` branch. The plugin is
 # installed from the source, which fetches the executable for its system from that commit, pinned in executables.ts
-# (scripts/pin-executables.mjs, run after a release that changed speech/).
+# (scripts/pin-executables.mjs, run after a release that changed speech/), unless that version's commit is there already.
 name: Speech server
 
 on:
@@ -184,7 +184,11 @@ jobs:
           git config user.name github-actions
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
           git remote add origin "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
-          if git fetch -q --depth 1 origin release; then git reset -q --soft FETCH_HEAD; fi
+          if git fetch -q --depth 1 origin release; then
+            # Put there before the tag: the plugin's source at the tag names that very commit (executables.ts).
+            case "$(git log -1 --format=%s FETCH_HEAD)" in "$GITHUB_REF_NAME, "*) echo "already there"; exit 0 ;; esac
+            git reset -q --soft FETCH_HEAD
+          fi
           tar -xzf ../package.tar.gz
           git add --all --force
           git commit -qm "$GITHUB_REF_NAME, from $GITHUB_SHA"

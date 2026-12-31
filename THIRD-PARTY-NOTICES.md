@@ -4,8 +4,8 @@ The plugin and its speech server are under the [MIT licence](LICENSE). It covers
 licences.
 
 The plugin's own speech server (`bin/pi-speech-*`, source in `speech/`) uses the models and software below. The large
-models are not part of this package: the server downloads them from Hugging Face, Supertonic and Parakeet when somebody
-chooses "On this machine", Qwen3-TTS only when an admin downloads it. It converts them only in memory (most of
+models are not part of this package: the server downloads them from Hugging Face once an admin has chosen them; DuplexTurn Nano
+comes with Parakeet. It converts them only in memory (most of
 Supertonic to 8 bits, on processors fast at that).
 
 ## Supertonic 3: the voices
@@ -39,10 +39,16 @@ agreed, and say that a machine speaks where its speech is published.
 
 ## Faster start: a small addition to Qwen3-TTS
 
-`prebaked.qwen`, an asset of this plugin's releases, is downloaded only where somebody turns "Faster start" on. It holds a small
-adapter (LoRA) for the talker of Qwen3-TTS-12Hz-1.7B-Base, trained for this plugin from that model by Mario Zechner: changed, and under
-the same licence, Apache 2.0 ([licenses/qwen3-tts-Apache-2.0.txt](licenses/qwen3-tts-Apache-2.0.txt)). What is said of Qwen3-TTS
-above holds for it too.
+`prebaked.qwen`, a file of this plugin's release on GitHub, is downloaded only where somebody turns "Faster start" on. It holds a
+small adapter (LoRA) for the talker of Qwen3-TTS-12Hz-1.7B-Base, trained for this plugin from Qwen's commit
+`fd4b254389122332181a7c3db7f27e918eec64e3`: **a change to that model**, under the same licence, Apache 2.0
+([licenses/qwen3-tts-Apache-2.0.txt](licenses/qwen3-tts-Apache-2.0.txt)). What is said of Qwen3-TTS above holds for it, too.
+
+It learned from 5,508 examples of Qwen3-TTS's own speech in ten languages. The voices for them came from recordings of
+[FLEURS](https://huggingface.co/datasets/google/fleurs) by Google ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)),
+from voices Qwen3-TTS made up, and from Pipi (below); the texts from contributors of [Tatoeba](https://tatoeba.org)
+([CC BY 2.0 FR](https://creativecommons.org/licenses/by/2.0/fr/)), from Johanna Spyri, from H. C. Andersen in Paul Arndt's translation,
+and written for it. The file holds none of these recordings or texts.
 
 ## Pipi: a voice for Qwen
 
@@ -53,7 +59,8 @@ and ten in English, and the words said in them, not the recordings.
 ## Female 1 to 5 and Male 1 to 5: ten voices for Qwen
 
 These voices (`speech/crates/server/assets/voices/premade.bin`, inside the executables) were made with Supertonic 3 by
-Supertone Inc.: its ten voices said some ten seconds in each of nine languages. The file holds what Qwen3-TTS needs of that, and
+Supertone Inc.: its ten voices said some ten seconds in each of nine languages, and the noise between the words was taken out of the
+recordings. The file holds what Qwen3-TTS needs of that, and
 the words said, not the recordings. The use restrictions of Supertonic 3's licence, BigScience Open RAIL-M (section III and
 Attachment A, whole in [licenses/supertonic-3-OpenRAIL-M.txt](licenses/supertonic-3-OpenRAIL-M.txt)), apply to these voices too:
 whoever uses or passes them on has to keep to them and pass them on. Among them: no harm to minors, no

@@ -58,7 +58,7 @@ export type InterruptionDeps = {
 
 /**
  * After a piece in the middle of something (it sounds so, or ends as "But" and "Und dann" do: the room says it) so much silence
- * since its last word sends it alone; what follows sooner goes with it. Mario's choice (31 December 2026).
+ * since its last word sends it alone; what follows sooner goes with it.
  */
 export const UNFINISHED_MS = 10_000;
 
