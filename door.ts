@@ -13,25 +13,48 @@ import {
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
-import { DEFAULT_SPEED, modelOf, resolved } from "./choice.ts";
+import { DEFAULT_SPEED, endOf, modelOf, resolved } from "./choice.ts";
 import { type RoomPerson, type SpeechDoor, SpeechDoors } from "./contract.server.ts";
-import { type Speaker, type SpeechId, SpeechKind, type Voices } from "./contract.ts";
+import {
+	DEFAULT_PAUSE,
+	type Ends,
+	MAX_PAUSE,
+	type Speaker,
+	type SpeechId,
+	SpeechKind,
+	type Voices,
+} from "./contract.ts";
 import { voicePlugin } from "./plugin.ts";
-import { ServiceState, type SpeechAddress, speakerOf, usableSpeech, withToken } from "./speech.ts";
+import { endsNow, ServiceState, type SpeechAddress, speakerOf, usableSpeech, withToken } from "./speech.ts";
 import { MOST, VoiceStore } from "./store.ts";
+import type { RoomCommand } from "./voice/protocol.ts";
 
 /** How long a new Speech service waits for the server to start before it speaks as Global's. */
 const START_MS = 30_000;
 
-/** A room the door opened, while its socket lives: whose service speaks in it, and in which language. */
-type Open = { readonly socket: WebSocket; readonly speech: SpeechId; readonly language: string };
+/** A room the door opened, while its socket lives: whose service speaks in it, in which language, and what it was told. */
+type Open = {
+	readonly socket: WebSocket;
+	readonly speech: SpeechId;
+	readonly language: string;
+	readonly told: Map<string, string>;
+};
 const open = new Set<Open>();
 
-/** Has `room` speak as its service says now. */
-function configure({ socket, language }: Open, voices: Voices | null, speaker: Speaker | null): void {
-	const { voice, speed, language: spoken } = resolved(voices, speaker, { speed: DEFAULT_SPEED, language });
-	if (voice === "" || socket.readyState !== WebSocket.OPEN) return;
-	socket.send(JSON.stringify({ type: "config", voice, speed, ...(spoken === undefined ? {} : { language: spoken }) }));
+/** Tells `room` something, unless that is what it heard last. */
+function tell({ socket, told }: Open, command: RoomCommand): void {
+	const text = JSON.stringify(command);
+	if (socket.readyState !== WebSocket.OPEN || told.get(command.type) === text) return;
+	told.set(command.type, text);
+	socket.send(text);
+}
+
+/** Has `room` listen and speak as this Pi and its service say now. */
+function configure(room: Open, voices: Voices | null, speaker: Speaker | null, ends: Ends): void {
+	// Who opened it has no settings of a person for the pauses.
+	tell(room, { type: "vad", ...endOf(ends, DEFAULT_PAUSE, MAX_PAUSE) });
+	const as = resolved(voices, speaker, { speed: DEFAULT_SPEED, language: room.language });
+	if (as.voice !== "") tell(room, { type: "config", ...as });
 }
 
 /** Serves the door on `host`, and keeps the rooms it opened speaking as chosen. */
@@ -43,25 +66,15 @@ export function serveDoor(host: FacetHost<PiRoamPrincipal>): void {
 		const speakers = self.liveQuery(store.speakers.all, {}, { first: MOST });
 		const addresses = self.liveQuery(store.speeches.all, {}, { first: 1 });
 		const now = self.derive(
-			[state.voices, speakers, addresses],
-			([
-				voices,
-				{ rows },
-				{
-					rows: [pi],
-				},
-			]) => ({
-				voices,
-				rows,
-				pi: pi?.speech ?? "",
-			}),
+			[state.voices, speakers, addresses, endsNow(self, store)],
+			([voices, { rows }, { rows: at }, ends]) => ({ voices, rows, pi: at[0]?.speech ?? "", ends }),
 		);
 		// Rooms hear a new choice while they are open.
 		self.onLive(async (ctx) => {
 			for (;;) {
-				const told = now.value;
-				for (const room of open) configure(room, told.voices, speakerOf(told.rows, room.speech, told.pi));
-				await until(now, (next) => next !== told, ctx);
+				const at = now.value;
+				for (const room of open) configure(room, at.voices, speakerOf(at.rows, room.speech, at.pi), at.ends);
+				await until(now, (next) => next !== at, ctx);
 			}
 		});
 	});
@@ -117,10 +130,12 @@ export const DOOR: SpeechDoor = {
 		if (address === undefined) return undefined;
 		const socket = await openRoom(address, room, person, ctx);
 		const { voices, speaker } = await speakingAt(speech, ctx);
-		const one: Open = { socket, speech, language: person.language };
+		const store = await ctx.get(VoiceStore, {});
+		const one: Open = { socket, speech, language: person.language, told: new Map() };
 		open.add(one);
 		socket.addEventListener("close", () => open.delete(one));
-		const first = () => configure(one, voices, speaker);
+		const ends = (await store.endings.all.page({}, 1, ctx)).items[0]?.ends ?? "pause";
+		const first = () => configure(one, voices, speaker, ends);
 		if (socket.readyState === WebSocket.OPEN) first();
 		else socket.addEventListener("open", first, { once: true });
 		return socket;

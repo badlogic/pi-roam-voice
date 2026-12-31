@@ -390,8 +390,8 @@ describe("Qwen", () => {
 				for (let tries = 0; tries < 200 && voices().length < count; tries++)
 					await new Promise((resolve) => setTimeout(resolve, 25));
 			};
-			await hears(1);
-			assert.deepEqual(voices(), ["config qwen-de de"]);
+			await hears(2);
+			assert.deepEqual(voices(), ["vad undefined undefined", "config qwen-de de"]);
 			await as(anna, async (as) => {
 				const ref = await as.get(SpeechKind.contract, { workspace: place, thing: own });
 				const at = await as.get(SpeakerAt, { workspace: place });
@@ -407,13 +407,32 @@ describe("Qwen", () => {
 				await assert.rejects(ref.setOwn!({ own: false }, as), /in Global/);
 				await assert.rejects(ref.setUrl!({ url: "http://127.0.0.1:1" }, as), /in Global/);
 				await ref.choose!({ model: "qwen", voice: "qwen-en" as never }, as);
-				await hears(2);
+				await hears(3);
 				await ref.choose!({ model: null }, as);
 				await speaks((now) => now?.supertonic === "supertonic-M1");
-				await hears(3);
+				await hears(4);
 				await speaker.stop();
 			});
-			assert.deepEqual(voices().slice(1), ["config qwen-en de", "config supertonic-M1 de"]);
+			assert.deepEqual(voices().slice(2), ["config qwen-en de", "config supertonic-M1 de"]);
+			// What ends an utterance is Global's: every room hears it at once.
+			await as(anna, async (as) => {
+				const ref = await as.get(SpeechKind.contract, { workspace: pi, thing: speech as never });
+				await ref.setEnds!({ ends: "smart" }, as);
+				await until(ref.ends!, (now) => now === "smart", within("smart", as));
+				const there = await as.get(SpeechKind.contract, { workspace: place, thing: own });
+				await assert.rejects(there.setEnds!({ ends: "pause" }, as), /in Global/);
+				await hears(5);
+				await ref.setEnds!({ ends: "pause" }, as);
+				await hears(6);
+			});
+			const vads = fake.rooms
+				.find((one) => one.headers.room === "p2-test-door")
+				?.commands.filter(({ type }) => type === "vad");
+			assert.deepEqual(vads, [
+				{ type: "vad", silence: 0.8, turn: false },
+				{ type: "vad", silence: 2, turn: true, fixed: 0.8 },
+				{ type: "vad", silence: 0.8, turn: false },
+			]);
 			socket.close();
 			await (await ctx.get(Things, {})).remove({ thing: own }, ctx);
 			assert.equal(await talk.at(place, ctx), speech, "Global's again");

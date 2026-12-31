@@ -33,8 +33,8 @@ export type SpeechDoor = {
 	): Promise<SpeechId>;
 	/**
 	 * A socket into room `room` (`p2-` and 3 to 160 of `A-Z a-z 0-9 _ -`) as `person`, its owner; the protocol is
-	 * `voice/protocol.ts`'s, without `config`: the door sends that, at first and whenever the service's model or voice is
-	 * changed. `undefined` while the server can't be used. The caller closes it.
+	 * `voice/protocol.ts`'s, without `config` and `vad`: the door sends those, at first and whenever
+	 * the service's model or voice, or what ends an utterance on this Pi, is changed. `undefined` while the server can't be used. The caller closes it.
 	 */
 	room(speech: SpeechId, room: string, person: RoomPerson, ctx: Ctx): Promise<WebSocket | undefined>;
 };
