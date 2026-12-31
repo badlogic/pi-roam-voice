@@ -17,9 +17,9 @@ fn cpu() -> Option<Duration> {
 fn cpu() -> Option<Duration> {
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn GetCurrentProcess() -> *mut u8;
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
         fn GetProcessTimes(
-            p: *mut u8,
+            p: *mut std::ffi::c_void,
             create: *mut u64,
             exit: *mut u64,
             kernel: *mut u64,

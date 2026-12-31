@@ -37,6 +37,13 @@ rounded, most of them to 4 bits, and stored in a format of `speech/crates/qwen`'
 team nor Alibaba Cloud endorses this plugin. It speaks as somebody in a recording: use your own voice, or one whose owner
 agreed, and say that a machine speaks where its speech is published.
 
+## Faster start: a small addition to Qwen3-TTS
+
+`prebaked.qwen`, an asset of this plugin's releases, is downloaded only where somebody turns "Faster start" on. It holds a small
+adapter (LoRA) for the talker of Qwen3-TTS-12Hz-1.7B-Base, trained for this plugin from that model by Mario Zechner: changed, and under
+the same licence, Apache 2.0 ([licenses/qwen3-tts-Apache-2.0.txt](licenses/qwen3-tts-Apache-2.0.txt)). What is said of Qwen3-TTS
+above holds for it too.
+
 ## Pipi: a voice for Qwen
 
 The voice "Pipi" (`speech/crates/server/assets/voices/pipi-de.json` and `pipi-en.json`, inside the executables) was made by Mario Zechner with

@@ -5,7 +5,7 @@ Qwen's, most of them rounded to 4 bits, in one file it maps (`model.qwen`), and 
 recordings (`clone.qwen`).
 
 `src/` is a copy: the library part of the engine's own repository at commit
-`16e1950107af8c2c17e0810ad1aa361ec9719db4`, only its name written `qwen_engine`. Change it there, then copy it again, so the two never drift apart.
+`962665f4d2256c3e3c29956eb3419c210475bdc3`, only its name written `qwen_engine`. Change it there, then copy it again, so the two never drift apart.
 The server uses `engine` only.
 
 The files are made of Qwen's own, the same bytes each time:

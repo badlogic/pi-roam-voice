@@ -12,6 +12,7 @@ import {
 	type Held,
 	PickRow,
 	RowList,
+	SwitchRow,
 	type ThingSettingsProps,
 	useAction,
 	useMessages,
@@ -129,6 +130,32 @@ export function PlaceModels({
 	);
 }
 
+/** Whether Qwen begins its answers sooner, for the whole Pi; nothing where its server can't. */
+function FasterRow({ service }: { readonly service: Service }) {
+	const { t } = useMessages(messages);
+	const { parts, manage } = service.data;
+	const action = useAction(service);
+	const { faster } = parts.qwen;
+	if (faster === undefined) return null;
+	const line = faster === "downloading" ? "fasterComing" : faster === "failed" ? "fasterFailed" : "fasterLine";
+	return (
+		<div className={styles.faster}>
+			<RowList>
+				<SwitchRow
+					checked={faster === "on" || faster === "downloading"}
+					data={{ "data-voice-faster": faster }}
+					description={t(line)}
+					label={t("faster")}
+					{...(manage
+						? { onChange: (on) => void action.overlap((ctx) => service.plain.faster({ on }, ctx)) }
+						: {})}
+				/>
+			</RowList>
+			<ErrorLine text={action.error} />
+		</div>
+	);
+}
+
 /** What ends an utterance, for the whole Pi. */
 export function EndRows({ ends, choose }: { readonly ends: Ends; readonly choose: Choose }) {
 	const { t } = useMessages(messages);
@@ -215,6 +242,7 @@ export function Models({ service, choose }: { readonly service: Service; readonl
 					speaking={speaking}
 				/>
 			) : null}
+			{model === "qwen" && present.includes("qwen") ? <FasterRow service={service} /> : null}
 		</div>
 	);
 }

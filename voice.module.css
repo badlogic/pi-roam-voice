@@ -315,6 +315,10 @@
 	margin-block-start: 0;
 }
 
+.faster {
+	margin-block-start: 1.25rem;
+}
+
 .more {
 	align-self: flex-start;
 	margin-block-start: 0.5rem;

@@ -100,6 +100,8 @@ fn unload<T>(engine: &mut Option<T>) -> bool {
 struct Wish {
     /// Qwen speaks there, else Supertonic.
     natural: bool,
+    voice: Voice,
+    language: &'static str,
     spoke: Option<Instant>,
 }
 
@@ -116,6 +118,9 @@ pub struct Naturals {
     pub voices: Voices,
     pub supported: bool,
     load: Box<Load>,
+    /// Whether it is to begin sooner, and the file for that.
+    pub faster: natural::Faster,
+    faster_models: Arc<Models>,
     /// As measured; read again from the disk after a download.
     speed: Mutex<Option<natural::Speed>>,
 }
@@ -128,7 +133,8 @@ impl Naturals {
 
     pub fn with(models: Arc<Models>, voices: Voices, supported: bool, load: Box<Load>) -> Self {
         let speed = Mutex::new(natural::Speed::read(&models.dir));
-        Naturals { models, voices, supported, load, speed }
+        let faster_models = Arc::new(Models::of(models.dir.clone(), natural::faster_files(), &[]));
+        Naturals { faster: natural::Faster::new(&models.dir), faster_models, models, voices, supported, load, speed }
     }
 
     pub fn speed(&self) -> Option<natural::Speed> {
@@ -168,6 +174,8 @@ impl Naturals {
             report["state"] = "slow".into();
         }
         report["speed"] = self.speed().map_or(serde_json::Value::Null, |speed| serde_json::json!({ "factor": speed.factor, "first": speed.first }));
+        report["faster"] = self.faster_models.report();
+        report["faster"]["on"] = self.faster.wanted().into();
         report
     }
 }
@@ -190,6 +198,9 @@ impl<T: ?Sized> Slot<T> {
 }
 
 pub struct Speech {
+    me: std::sync::Weak<Speech>,
+    /// To prepare voices from a download's thread.
+    runtime: Option<tokio::runtime::Handle>,
     /// The recognizer's: without it there is no voice mode.
     pub models: Arc<Models>,
     pub supertonic: Arc<Models>,
@@ -232,7 +243,9 @@ fn setting(name: &str, default: f32) -> f32 {
 
 impl Speech {
     pub fn new(models: Arc<Models>, supertonic: Arc<Models>, ends: Arc<Models>, naturals: Naturals) -> Arc<Self> {
-        let speech = Arc::new(Speech {
+        let speech = Arc::new_cyclic(|me| Speech {
+            me: me.clone(),
+            runtime: tokio::runtime::Handle::try_current().ok(),
             models,
             supertonic,
             ends,
@@ -260,6 +273,17 @@ impl Speech {
             },
         });
         let measured = Arc::downgrade(&speech);
+        let there = Arc::downgrade(&speech);
+        // Its file has just come: spoken with from the next answer on.
+        speech.naturals.faster_models.check(Arc::new(move || {
+            if let Some(speech) = there.upgrade() {
+                speech.prepare_again();
+            }
+            Ok(())
+        }));
+        if speech.naturals.faster.wanted() {
+            speech.naturals.faster_models.download();
+        }
         speech.naturals.models.check(Arc::new(move || measured.upgrade().map_or(Ok(()), |speech| speech.measure())));
         speech
     }
@@ -283,9 +307,10 @@ impl Speech {
     }
 
     /// Notes that room `id` speaks with Qwen or with Supertonic.
-    pub fn want(&self, id: &str, voice: &Voice) {
-        let natural = matches!(voice, Voice::Natural(_));
-        self.rooms.lock().unwrap().entry(id.into()).and_modify(|wish| wish.natural = natural).or_insert(Wish { natural, spoke: None });
+    pub fn want(&self, id: &str, voice: &Voice, language: &'static str) {
+        let mut rooms = self.rooms.lock().unwrap();
+        let spoke = rooms.get(id).and_then(|wish| wish.spoke);
+        rooms.insert(id.into(), Wish { natural: matches!(voice, Voice::Natural(_)), voice: voice.clone(), language, spoke });
     }
 
     /// Room `id` is gone.
@@ -353,6 +378,24 @@ impl Speech {
         });
     }
 
+    /// Has Qwen begin sooner, or as ever: from the next answer on, once the file for it is there.
+    pub fn begin_sooner(&self, on: bool) -> Result<()> {
+        self.naturals.faster.want(on)?;
+        if on {
+            self.naturals.faster_models.download();
+        }
+        self.prepare_again();
+        Ok(())
+    }
+
+    /// Makes ready anew what the rooms speak with.
+    fn prepare_again(&self) {
+        let (Some(speech), Some(runtime)) = (self.me.upgrade(), &self.runtime) else { return };
+        let _runtime = runtime.enter();
+        let all: Vec<_> = self.rooms.lock().unwrap().values().filter(|wish| wish.natural).map(|wish| (wish.voice.clone(), wish.language)).collect();
+        all.iter().for_each(|(voice, language)| speech.prepare(voice, language));
+    }
+
     /// Tries Qwen out after its download: how fast it speaks here. Blocking, on a thread of its own.
     fn measure(&self) -> Result<()> {
         // Nobody speaks meanwhile: it would count as slowness.
@@ -410,7 +453,12 @@ impl Speech {
         let naturals = self.naturals.clone();
         // Before the turn: what goes on may hold it.
         let models = naturals.models.clone();
-        tokio::task::spawn_blocking(move || models.stop()).await?;
+        let faster = naturals.faster_models.clone();
+        tokio::task::spawn_blocking(move || {
+            models.stop();
+            faster.remove()
+        })
+        .await??;
         let mut turn = self.turn().await;
         unload(&mut turn);
         self.natural.store(false, Ordering::SeqCst);

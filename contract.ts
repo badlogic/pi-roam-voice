@@ -113,6 +113,8 @@ export const PartState = obj({
 	total: num(),
 	factor: num(),
 	problem: union([str(), nul()]),
+	/** Qwen: whether answers begin sooner (`VoiceService.faster`); left out by a server that can't. */
+	faster: opt(oneOf("off", "downloading", "on", "failed")),
 });
 export type PartState = Static<typeof PartState>;
 export const PartStates = obj({ parakeet: PartState, supertonic: PartState, qwen: PartState });
@@ -275,7 +277,7 @@ export const NO_URL = "";
  * a conversation's voice room for the calling person, who may send to the conversation's agent.
  */
 export const VoiceService = voicePlugin.remote("service", {
-	version: 10,
+	version: 11,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -312,6 +314,11 @@ export const VoiceService = voicePlugin.remote("service", {
 		/** Tries again how fast Qwen is on that machine; uses it although it was too slow. */
 		measureQwen: method(),
 		acceptQwen: method(),
+		/**
+		 * Has Qwen begin its answers sooner, for the whole Pi, or as ever: it reads most of a voice once instead of before
+		 * each answer, and says a few more words wrong. Its file (18 MB) comes the first time.
+		 */
+		faster: method(obj({ on: bool() })),
 		/** Deletes a voice made of a recording. For whoever may manage the speech service. */
 		removeVoice: method(obj({ voice: VoiceId })),
 		roomUrl: method(obj({ session: SessionId, conversation: ConversationKey }), obj({ url: str() })),

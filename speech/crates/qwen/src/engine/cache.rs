@@ -17,10 +17,27 @@ pub(super) fn path(dir: &Path, json: &[u8], language: &str) -> PathBuf {
     h.update(json);
     dir.join(format!("{:x}.qvc", h.finalize()))
 }
-pub(super) fn read(engine: &Engine, file: &Path, frames: usize) -> Option<(Cache, State)> {
+fn checksum(file: &Path, prebaked: bool, bytes: &[u8]) -> [u8; 32] {
+    let mut sha = Sha256::new();
+    if prebaked {
+        // Bind the new payload to the full voice/layout key. Ordinary
+        // cache bytes and their original digest remain unchanged.
+        sha.update(b"QWEN-R4-CACHE-1\0");
+        sha.update(file.file_stem().unwrap().as_encoded_bytes());
+    }
+    sha.update(bytes);
+    sha.finalize().into()
+}
+pub(super) fn read(
+    engine: &Engine,
+    file: &Path,
+    frames: usize,
+    prebaked: bool,
+) -> Option<(Cache, State)> {
     let mut bytes = Vec::new();
     let f = fs::File::open(file).ok()?;
-    let limit = 320 << 20;
+    // A long transcript plus 746 cached frames can exceed 320 MiB.
+    let limit = if prebaked { 512 << 20 } else { 320 << 20 };
     if f.metadata().ok()?.len() > limit {
         return None;
     }
@@ -29,7 +46,7 @@ pub(super) fn read(engine: &Engine, file: &Path, frames: usize) -> Option<(Cache
         return None;
     }
     let (payload, hash) = bytes.split_at(bytes.len() - 32);
-    if Sha256::digest(payload)[..] != *hash {
+    if checksum(file, prebaked, payload)[..] != *hash {
         return None;
     }
     let mut src = &payload[MAGIC.len()..];
@@ -41,7 +58,7 @@ pub(super) fn store(file: &Path, v: &Voice) -> Result<()> {
     let mut out = MAGIC.to_vec();
     io(v.prompt.prefix.write(&mut out), file)?;
     v.state.save(&mut out);
-    let digest = Sha256::digest(&out);
+    let digest = checksum(file, v.prebaked, &out);
     let dir = file.parent().ok_or("invalid voice cache path")?;
     io(fs::create_dir_all(dir), dir)?;
     let tmp = file.with_extension(format!("{}-{}.tmp", std::process::id(), nonce()));

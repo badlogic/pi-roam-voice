@@ -46,9 +46,6 @@ mod platform {
         }
         Guard(prev)
     }
-    pub fn bind(core: usize) -> Guard {
-        bind_group(&[core])
-    }
     impl Drop for Guard {
         fn drop(&mut self) {
             if let Some(set) = self.0.as_ref() {
@@ -163,7 +160,9 @@ mod platform {
         Guard
     }
 }
-pub(crate) use platform::{bind, bind_group, valid};
+#[cfg(windows)]
+pub(crate) use platform::bind;
+pub(crate) use platform::{bind_group, valid};
 #[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn sibling_groups(ids: &[usize]) -> Vec<Vec<usize>> {
     policy::siblings(ids, &platform::candidates())

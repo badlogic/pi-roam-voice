@@ -8,6 +8,8 @@
 - **Ten more voices for Qwen**, Female 1 to 5 and Male 1 to 5, each recorded in German, English, Spanish, French, Italian,
   Portuguese, Russian, Japanese and Korean. The list shows one language at a time. Supertonic's licence restricts what they may be
   used for, too.
+- **Faster start** for Qwen, in Global's Settings → Speech service, off by default: answers begin sooner, with a few more slips
+  in words. 18 MB more to download, once somebody turns it on.
 - **End of speech**, in Global's Settings → Speech service: **Fixed pause**, as before, or **Smart**: what you say is sent when
   you sound finished, not while you only think. A small model (21 MB) hears that; it comes with speech recognition, by itself
   where that is there already. Your settings → Voice keep a pause for each.
@@ -21,6 +23,7 @@
 - On a laptop's battery Qwen uses fewer processor cores for what it makes ahead, where the machine is fast enough for that.
   The first sound comes as soon as before.
 - Qwen's engine is a newer one, faster on Macs with an Apple chip. The model and the voices stay the same.
+- Speech starts up to 0.3 s sooner where it comes fast and evenly.
 - The server's log says who deleted a voice.
 
 ## [0.3.0]

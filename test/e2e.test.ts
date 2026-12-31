@@ -313,6 +313,10 @@ describe("Qwen", () => {
 			await until(service.parts, ({ qwen }) => qwen.state === "slow", within("too slow", ctx));
 			assert.deepEqual([service.parts.value.qwen.factor, service.voices.value?.qwen], [1.4, null]);
 			await service.acceptQwen(ctx);
+			assert.equal(service.parts.value.qwen.faster, "off");
+			await service.faster({ on: true }, ctx);
+			await until(service.parts, ({ qwen }) => qwen.faster === "on", within("it begins sooner", ctx));
+			await service.faster({ on: false }, ctx);
 			await until(service.voices, (voices) => voices?.qwen != null, within("they are there", ctx));
 			assert.equal(service.parts.value.qwen.state, "ready");
 		});

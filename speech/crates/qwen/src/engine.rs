@@ -44,8 +44,10 @@ pub fn convert(official: &Path, out: &Path, progress: &dyn Fn(f32)) -> Result<()
 }
 mod batch;
 mod overlap;
+mod prebaked;
 mod start;
 pub use batch::{BatchStats, Mode};
+pub use prebaked::{PREBAKED_BYTES, PREBAKED_FILE, PREBAKED_SHA256};
 mod cache;
 use crate::{
     mat::Prec,
@@ -56,6 +58,7 @@ use crate::{
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::atomic::AtomicBool, time::Instant};
 pub struct Engine {
+    parked_residual: Option<Box<[crate::graph::Residual]>>,
     split: usize,
     auto: Option<overlap::Plan>,
     groups: Vec<Vec<usize>>,
@@ -72,6 +75,7 @@ pub struct Engine {
     profile: [f64; 4],
 }
 pub struct Voice {
+    prebaked: bool,
     prompt: Prompt,
     state: State,
 }
@@ -272,6 +276,7 @@ impl Engine {
         let model = Model::from_parts(&pool, config, weights, tok, Prec::Q4, Prec::Q4, None);
         Ok(Self {
             pool,
+            parked_residual: None,
             split: 0,
             auto: calibrate.then(overlap::Plan::default),
             groups,
@@ -362,6 +367,19 @@ impl Engine {
     /// Load either native or original torch-exported JSON. Cache is optional;
     /// the first request with a new voice warms the complete original decoder.
     pub fn voice(&mut self, json: &[u8], lang: &str, cache: Option<&Path>) -> Result<Voice> {
+        self.voice_with_prebaked(json, lang, cache, false)
+    }
+    /// As `voice`, but with opt-in tail-four reference reuse. This changes
+    /// speech and can introduce word errors. Requires the matching optional
+    /// `prebaked.qwen` beside `model.qwen`. A missing/bad pack is an error,
+    /// never a silent change to a different layout. Use a private cache.
+    pub fn voice_with_prebaked(
+        &mut self,
+        json: &[u8],
+        lang: &str,
+        cache: Option<&Path>,
+        prebaked: bool,
+    ) -> Result<Voice> {
         let language = language(lang)?;
         if json.len() > 2 << 20 {
             return fail("voice file exceeds 2 MiB");
@@ -391,6 +409,9 @@ impl Engine {
         if codes.is_empty() || codes.len() > 750 || codes.iter().flatten().any(|&v| v >= 2048) {
             return fail("invalid reference codes; expected 1–750 frames of 16 indices below 2048");
         }
+        if prebaked && codes.len() < 4 {
+            return fail("pre-baking requires at least four reference frames");
+        }
         let v = model::Voice {
             codes,
             speaker,
@@ -398,10 +419,17 @@ impl Engine {
             tokens,
         };
         let _guard = cores::bind_group(&self.lead);
-        let path = cache.map(|dir| cache::path(dir, json, &language));
+        self.select_layout(prebaked)?;
+        let path = cache.map(|dir| {
+            if prebaked {
+                cache::path(dir, json, &prebaked::key(&language))
+            } else {
+                cache::path(dir, json, &language)
+            }
+        });
         let saved = path
             .as_deref()
-            .and_then(|f| cache::read(self, f, v.codes.len()));
+            .and_then(|f| cache::read(self, f, v.codes.len(), prebaked));
         let (prefix, decoder) = match saved {
             Some((prefix, state)) => (Some(prefix), Some(state)),
             None => (None, None),
@@ -410,9 +438,18 @@ impl Engine {
             language,
             ..Style::default()
         };
-        let prompt = self
-            .model
-            .make_prompt(&self.pool, &v, None, Layout::Full, &style, prefix);
+        let prompt = self.model.make_prompt(
+            &self.pool,
+            &v,
+            None,
+            if prebaked {
+                Layout::Tail4
+            } else {
+                Layout::Full
+            },
+            &style,
+            prefix,
+        );
         let warm = decoder.is_some();
         let state = decoder.unwrap_or_else(|| {
             let mut state = State::default();
@@ -421,7 +458,11 @@ impl Engine {
             }
             state
         });
-        let voice = Voice { state, prompt };
+        let voice = Voice {
+            state,
+            prompt,
+            prebaked,
+        };
         if !warm && let Some(path) = path {
             cache::store(&path, &voice)?
         }
@@ -469,6 +510,7 @@ impl Engine {
         }
         self.tokens(text)?;
         let _guard = cores::bind_group(&self.lead);
+        self.select_layout(voice.prebaked)?;
         let mut state = voice.state.clone();
         let mut first = None;
         let end = std::cell::Cell::new(0.);
