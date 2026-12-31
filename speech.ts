@@ -526,6 +526,7 @@ export function serveSpeech(host: FacetHost<PiRoamPrincipal>): void {
 					await managedBy(ctx);
 					const speech = await usableSpeech(ctx);
 					if (speech === undefined) throw forbidden("badlogic.voice: the speech service isn't ready");
+					console.log(`[badlogic.voice] a voice is deleted, asked by ${person}`);
 					await deleteVoice(speech, voice, ctx);
 					await state.refresh(ctx);
 					return null;

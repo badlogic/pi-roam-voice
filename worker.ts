@@ -95,7 +95,7 @@ export const voiceExtension = defineExtension({
 });
 
 /** Where the speech service's id comes from, as the tools' descriptions say it. */
-const SPEECH_FROM = `\`speech\` from ${agentTool(Workspace.name, "things")}({ kind: "badlogic__voice__speech" }) (it lives in Global)`;
+const SPEECH_FROM = `\`speech\` from ${agentTool(Workspace.name, "things")}({ kind: "badlogic__voice__speech" }) (Global's: one of another place only chooses what speaks there, and refuses the rest)`;
 
 /** The tools' namespace: the speech service kind's agent form, with its one line in every request. */
 export const SPEECH = {

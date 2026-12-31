@@ -290,9 +290,9 @@ impl Speech {
         }
     }
 
-    /// Whether another room than `id` speaks too, with Qwen.
+    /// Whether another room than `id` speaks too.
     pub fn shared(&self, id: &str) -> bool {
-        let speaking = |wish: &Wish| wish.natural && wish.spoke.is_some_and(|at| at.elapsed() < SPEAKING);
+        let speaking = |wish: &Wish| wish.spoke.is_some_and(|at| at.elapsed() < SPEAKING);
         self.rooms.lock().unwrap().iter().any(|(other, wish)| other != id && speaking(wish))
     }
 

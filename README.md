@@ -82,8 +82,10 @@ first tap on the microphone in any session, or in Global's Settings → Speech s
 
 ### The model and the voice
 
-They are the whole Pi's: who manages the Speech service chooses them on its page, for everyone (`speakers` table; each
-model keeps its voice). A voice somebody chose for themselves before 0.3 counts no more, but an admin's becomes the
+They are the whole Pi's: who manages the Speech service in Global chooses them on its page, for everyone (`speakers`
+table; each model keeps its voice). **A place may have a Speech service of its own**: in its Settings → Speech service, tap
+**Override here**, and choose there what speaks in the place and below it. The nearest one counts; until somebody chooses,
+it speaks as Global does. All share the one server and its downloads, which stay in Global. A voice somebody chose for themselves before 0.3 counts no more, but an admin's becomes the
 Pi's.
 
 | | Supertonic | Qwen |
@@ -95,7 +97,9 @@ Pi's.
 | computing for a second of speech there | 0.01 s | 0.4 to 0.5 s |
 | where | everywhere | processors with AVX2, Apple chips |
 
-- Only the one that speaks is in memory.
+- Only the one that speaks is in memory; both (2.3 GB) while rooms use both.
+- Two who listen at once take turns, sentence by sentence; who hears nothing yet comes first. On 4 fast cores Qwen keeps
+  up with two: 69 s of speech for two rooms took 35 s, the first sound 0.4 to 2.2 s, with pauses of 0.3 to 1.1 s in all.
 - **Add a voice** for Qwen: **Record**, reading a short text aloud, or **Choose a file** the browser can play (WAV, MP3,
   M4A), 5 to 30 s; about 10 s is best. What is said is filled in, to correct. Kept are the words and what the model needs of
   the sound, never the recording, in the Pi's data folder (`badlogic.voice/voices`), readable by the Pi's user only; they
@@ -151,12 +155,13 @@ Open a session, tap the microphone beside Send, and allow the microphone. Pick y
   server's start. It runs a copy of its file from the cache folder, so an update of the plugin can replace the file while
   it runs (Windows refuses that), and gets only what a system needs of the Pi's environment. Its standard input ties it
   to the Pi: it ends when that closes, however the Pi ended.
-- **The speech service is a thing in Global**, seeded (one in Pi), token in Secrets (as the game lab's speech service).
+- **The speech service is a thing in Global**, seeded, token in Secrets. One made in another place only chooses what
+  speaks there: its other settings refuse.
   Admins of Global (the owner) manage it; everyone may read its address and whether a token is set.
 - **Who may use voice in a session:** whoever may send to its agent (Send on the session's agent thing, as
   `SessionAccess` answers it). The room's address is refused to anyone else, and an open room closes the moment Send
   is taken back.
-- **One voice for the Pi**, the language, speed and pause each person's preferences (`badlogic.voice.speaking`,
+- **One voice for a place**, the language, speed and pause each person's preferences (`badlogic.voice.speaking`,
   `badlogic.voice.pause`). Each person has a voice room of their own per conversation on the
   speech service (`p2-roam-<hash of session, conversation and person>`), where they are its owner: the room says the
   agent's answers in their language and at their speed, and their other tabs and devices join the same room, so a sentence is said once.
@@ -181,6 +186,7 @@ Open a session, tap the microphone beside Send, and allow the microphone. Pick y
 | File | What |
 | --- | --- |
 | `contract.ts` | the Speech service kind, the speech service tools, `VoiceService`, `VoiceMode`, the preferences, the routes |
+| `contract.server.ts`, `door.ts` | speech for other plugins' server code: `at`, `look`, `give`, `room` |
 | `store.ts` | the speech service's address and token handle, whether it runs on this machine, what is downloaded, and what speaks |
 | `server-check.ts` | whether a pi-speech, new enough, answers at an address |
 | `own-process.ts`, `own-speech.ts` | the plugin's own speech server: kept running, its download followed |

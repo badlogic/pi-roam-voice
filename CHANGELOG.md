@@ -1,3 +1,18 @@
+## [0.4.0]
+
+### Added
+
+- **A place's own Speech service**: a project, a session or a game lab can speak with a model and a voice of its own. In the
+  place's Settings → Speech service, tap **Override here**. Until you choose, it speaks as Global does. Downloads and where the
+  speech server runs stay in Global.
+- **Speech for other plugins**: their server code finds the Speech service of a place and opens voice rooms with it.
+
+### Changed
+
+- When two people listen at once, their answers take turns sentence by sentence, and whoever hears nothing yet comes first.
+- Supertonic and Qwen stay loaded together while both are in use; before, each change loaded the other one again.
+- The server's log says who deleted a voice.
+
 ## [0.3.0]
 
 ### Added
