@@ -806,7 +806,7 @@ export class VoiceEngine {
 			this.#sendEnds();
 			if (this.#producer()) this.#sendConfig();
 			// Joined mid-utterance: its remaining audio follows.
-			if (event.current) this.#onSpeechStart(event.current.id, event.current.sampleRate);
+			if (event.current) this.#onSpeechStart(event.current);
 		} else if (event.type === "member_joined" || event.type === "member_updated")
 			this.#members.set(event.member.id, event.member);
 		else if (event.type === "member_left") {
@@ -819,7 +819,7 @@ export class VoiceEngine {
 			);
 		else if (event.type === "speak_ack") {
 			if (event.duplicate) this.#log(`sentence ${event.id}: already said (another tab)`);
-		} else if (event.type === "tts_start") this.#onSpeechStart(event.id, event.sampleRate);
+		} else if (event.type === "tts_start") this.#onSpeechStart(event);
 		else if (event.type === "tts_done") this.#onSpeechEnd(event.id, event.cancelled ? "cancelled" : "done");
 		else if (event.type === "tts_error") {
 			this.#report(`Speech failed: ${event.message}`);
@@ -1101,13 +1101,13 @@ export class VoiceEngine {
 		);
 	}
 
-	#onSpeechStart(id: string, sampleRate: number): void {
+	#onSpeechStart({ id, voice, sampleRate }: { id: string; voice: string; sampleRate: number }): void {
 		if (this.#isSilenced(id)) return;
 		this.#expect(id);
 		this.#rates.set(id, sampleRate);
 		this.saying = this.#sentences.get(id) ?? this.saying;
 		this.#log(`sentence ${id}: start ${sampleRate} Hz`);
-		if (!this.#playback.speaking) this.#playback.startPcmStream(sampleRate);
+		if (!this.#playback.speaking) this.#playback.startPcmStream(sampleRate, voice);
 		this.#update();
 	}
 

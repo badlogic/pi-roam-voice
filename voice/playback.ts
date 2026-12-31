@@ -210,7 +210,7 @@ export class SpeechPlayback {
 		this.#deps.log("TTS cancelled: barge-in");
 	}
 
-	startPcmStream(sampleRate: number): void {
+	startPcmStream(sampleRate: number, voice = ""): void {
 		this.#interruptTtsOnly();
 		const context = this.context();
 		void context.resume();
@@ -233,12 +233,26 @@ export class SpeechPlayback {
 		compressor.release.value = 0.12;
 		const output = context.createGain();
 		output.gain.value = 0.98;
+		const level = context.createGain();
+		if (voice.startsWith("qwen-")) {
+			// The compressor lifts what is quiet by 5 to 7 dB, and with it the noise behind a voice. So Qwen's voices are made as
+			// loud as a whole, and only their loudest moments are held.
+			presence.gain.value = 0;
+			level.gain.value = voice.startsWith("qwen-pipi-") ? 1 : 2;
+			compressor.threshold.value = -4;
+			compressor.knee.value = 0;
+			compressor.ratio.value = 20;
+			compressor.attack.value = 0.002;
+			// It makes up for what it holds, 2.3 dB for everything: taken back.
+			output.gain.value = 0.98 * 0.77;
+		}
 		const analyser = context.createAnalyser();
 		analyser.fftSize = 512;
 		analyser.smoothingTimeConstant = 0.55;
 		highpass.connect(lowpass);
 		lowpass.connect(presence);
-		presence.connect(compressor);
+		presence.connect(level);
+		level.connect(compressor);
 		compressor.connect(output);
 		output.connect(context.destination);
 		if (this.#reference) output.connect(this.#reference);
@@ -250,7 +264,7 @@ export class SpeechPlayback {
 			pendingSources: 0,
 			doneRequested: false,
 			finishResolve: undefined,
-			nodes: [highpass, lowpass, presence, compressor, output, analyser],
+			nodes: [highpass, lowpass, presence, level, compressor, output, analyser],
 			cleanup: this.#startFaceAmpLoop(analyser),
 			lastChunkWallTime: undefined,
 			reserve: new Reserve(sampleRate, this.#lateness),

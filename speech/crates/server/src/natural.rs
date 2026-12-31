@@ -447,7 +447,9 @@ impl Voices {
 
     fn file(&self, id: &str) -> Result<Vec<u8>> {
         if let Some(voice) = premade(id) {
-            return Ok(voice.file());
+            // A newer one in the voices' folder comes first: a voice is made better without another program.
+            let newer = self.dir.join("premade").join(format!("{id}.json"));
+            return Ok(fs::read(newer).unwrap_or_else(|_| voice.file()));
         }
         ensure!(voice_id(id), "unknown voice {id}");
         fs::read(self.path(id, "voice")).map_err(|_| anyhow!("the voice {id} is no longer there"))
