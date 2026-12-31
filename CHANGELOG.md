@@ -4,6 +4,7 @@
 
 - Two icons in the composer. The microphone dictates: what you say is sent as before, nothing is read aloud, and the agent
   answers in writing as ever. The waveform is voice mode. A tap on one while the other runs goes over to it.
+- Both are on the start page, too: your first words make the session, and it goes on there.
 
 ### Fixed
 

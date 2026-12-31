@@ -50,6 +50,7 @@ import {
 	SpeakerAt,
 	type SpeechId,
 	SpeechKind,
+	START_PATH,
 	TOKEN_PATH,
 	VoiceService,
 	Voices,
@@ -553,15 +554,14 @@ export function serveSpeech(host: FacetHost<PiRoamPrincipal>): void {
 				stored: self.derive([own.stored, manage], ([bytes, may]) => (may ? bytes : 0)),
 				refresh: (ctx) => state.refresh(ctx),
 				roomUrl: async ({ session, conversation }, ctx) => {
-					// The calling sign-in, not the object's principal: one object serves every sign-in of the person.
-					const signedIn = ctx.principal as PiRoamPrincipal | undefined;
-					if (signedIn?.kind !== "person" || signedIn.signIn === undefined)
-						throw forbidden("badlogic.voice: the voice room needs a person's sign-in");
+					const signIn = signInOf(ctx);
 					if (!(await maySend(session, principal, ctx)))
 						throw forbidden("badlogic.voice: you may not send to this session's agent");
 					const path = `${ROOM_PATH}/${session}/${conversation}`;
-					return (await signIns.urlToken({ signIn: signedIn.signIn, path }, ctx)) as { url: string };
+					return (await signIns.urlToken({ signIn, path }, ctx)) as { url: string };
 				},
+				startUrl: async (_args, ctx) =>
+					(await signIns.urlToken({ signIn: signInOf(ctx), path: START_PATH }, ctx)) as { url: string },
 			};
 		},
 		{ admit: (_params, principal) => constant(principal.kind === "person" ? allow({}) : NOT_PERSON) },
@@ -660,4 +660,12 @@ export function serveSpeech(host: FacetHost<PiRoamPrincipal>): void {
 			await (await ctx.get(VoiceStore, {})).clearSpeech({ speech: thing }, ctx);
 		},
 	});
+}
+
+/** The calling sign-in, not the object's principal: one object serves every sign-in of the person. */
+function signInOf(ctx: Ctx) {
+	const signedIn = ctx.principal as PiRoamPrincipal | undefined;
+	if (signedIn?.kind !== "person" || signedIn.signIn === undefined)
+		throw forbidden("badlogic.voice: the voice room needs a person's sign-in");
+	return signedIn.signIn;
 }

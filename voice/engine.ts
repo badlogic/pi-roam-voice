@@ -98,7 +98,8 @@ function follow<T>(
  * server admits a message once) and stopping as the owner.
  */
 export type VoiceChat = {
-	readonly view: Watchable<ConversationView | null>;
+	/** None where there is no conversation yet (the start page). */
+	readonly view: Watchable<ConversationView | null> | undefined;
 	/** Chat mode is on: people talk with each other, Pi answers when addressed (`voiceMessage`). */
 	readonly chatMode: boolean;
 	/** What people call the agent ("Pi" unless the owner renamed it): "Claude, …" addresses it by voice. */
@@ -108,6 +109,14 @@ export type VoiceChat = {
 	send(text: string, requestId: string): Promise<unknown>;
 	/** Aborts the run (as the Stop button); the caller's queued inputs come back as text. */
 	stop(): Promise<{ readonly restored: readonly string[] }>;
+};
+
+/** What an engine is given of the conversation it is in (`VoiceEngine`'s constructor says what each is). */
+export type VoicePlace = {
+	readonly room: VoiceRoom;
+	readonly chat: () => VoiceChat | undefined;
+	readonly settings: () => VoiceSettings;
+	readonly onChange: () => void;
 };
 
 /** The voice (an ID of the speech server's), the speed and the language. */
@@ -219,10 +228,10 @@ export class VoiceEngine {
 	/** The browser holds the audio back (a suspended AudioContext): a tap on the orb calls `unblock()`. */
 	audioBlocked = false;
 
-	readonly #chat: () => VoiceChat | undefined;
-	readonly #settings: () => VoiceSettings;
-	readonly #onChange: () => void;
-	readonly #room: VoiceRoom;
+	#chat: () => VoiceChat | undefined;
+	#settings: () => VoiceSettings;
+	#onChange: () => void;
+	#room: VoiceRoom;
 	readonly #producer: () => boolean;
 	readonly #sendLog: ((batch: LogBatch) => Promise<void>) | undefined;
 	#running = false;
@@ -253,7 +262,7 @@ export class VoiceEngine {
 		state: () => {
 			const chat = this.#chat();
 			return {
-				// Dictated words never stop the run by themselves: they reach the agent as typed ones do.
+				// Dictating, the run is stopped once the message goes (`PendingTranscripts`), not by its first words.
 				busy: this.#busy && this.#speaks,
 				speaking: this.#speaking(),
 				echoing: this.#speaking() || Date.now() - this.#spokeAt < ECHO_TAIL_MS,
@@ -393,6 +402,21 @@ export class VoiceEngine {
 		this.#onChange = onChange;
 		this.#producer = producer;
 		this.#sendLog = sendLog;
+	}
+
+	/**
+	 * Goes over to the conversation its first words made, while it runs: what is answered there is read from the first
+	 * word on. The room stays until its connection ends, so what is being said now isn't cut.
+	 */
+	moveTo({ room, chat, settings, onChange }: VoicePlace): void {
+		this.#log("over to the new session");
+		this.#room = room;
+		this.#chat = chat;
+		this.#settings = settings;
+		this.#onChange = onChange;
+		this.#baseline = { entry: -1, live: undefined };
+		this.rebind();
+		this.#update();
 	}
 
 	/** The people of the room talking now (not this one), by name. */
@@ -983,8 +1007,7 @@ export class VoiceEngine {
 		if (message.interrupts) this.#muteCurrent("new message");
 		// Talking to Pi interrupts, as in a conversation: a busy run is stopped before the first such message (unless
 		// its words stopped it already), so it is answered now. Work handed to a doer subagent keeps going.
-		// Dictated words don't: they reach the agent at its next step, as typed ones do.
-		this.#transcripts.push(message.text, message.interrupts && !stopped && this.#speaks);
+		this.#transcripts.push(message.text, message.interrupts && !stopped);
 	}
 
 	#hear(text: string): void {
@@ -1127,7 +1150,7 @@ export class VoiceEngine {
 
 	#currentView(): ConversationView | null {
 		try {
-			return this.#chat()?.view.value ?? null;
+			return this.#chat()?.view?.value ?? null;
 		} catch {
 			// The reference is not live.
 			return null;

@@ -277,7 +277,7 @@ export const NO_URL = "";
  * a conversation's voice room for the calling person, who may send to the conversation's agent.
  */
 export const VoiceService = voicePlugin.remote("service", {
-	version: 11,
+	version: 12,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -322,6 +322,8 @@ export const VoiceService = voicePlugin.remote("service", {
 		/** Deletes a voice made of a recording. For whoever may manage the speech service. */
 		removeVoice: method(obj({ voice: VoiceId })),
 		roomUrl: method(obj({ session: SessionId, conversation: ConversationKey }), obj({ url: str() })),
+		/** The same before there is a session: a room of the caller's own, for the start page. */
+		startUrl: method(obj({}), obj({ url: str() })),
 	},
 });
 
@@ -390,6 +392,9 @@ export const LongestPreference = voicePlugin.preference<number>("longest", {
 
 /** `WS <ROOM_PATH>/<session>/<conversation>`: the person's voice room of a conversation (a single-use address). */
 export const ROOM_PATH = voicePlugin.route("room");
+
+/** `WS <START_PATH>`: a voice room of the person's own before there is a session (a single-use address). */
+export const START_PATH = voicePlugin.route("start");
 
 /** `GET <SAMPLE_PATH>?voice&speed&language`: a short sample of a voice as audio/wav, for a signed-in person. */
 export const SAMPLE_PATH = voicePlugin.route("sample");
