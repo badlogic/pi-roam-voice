@@ -186,6 +186,11 @@ impl Detector {
         }
     }
 
+    /// The pause that ends an utterance, from now on, also the one in progress.
+    pub fn set_silence(&mut self, seconds: f32) {
+        self.silence = samples(seconds);
+    }
+
     pub fn reset(&mut self) {
         self.state = State::new();
         (self.seen, self.speech_from, self.silent_from, self.triggered) = (0, 0, 0, false);

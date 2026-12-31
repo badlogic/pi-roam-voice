@@ -43,7 +43,7 @@ struct Hearing {
 
 pub struct Endings {
     speech: Arc<Speech>,
-    on: bool,
+    pub on: bool,
     /// The pause that ends an utterance while the model does not answer.
     fixed: f32,
     /// It failed: it is not asked again on this connection.
@@ -450,6 +450,35 @@ mod tests {
         assert_eq!((turn.why, turn.smart), (Why::Finished(1.0), true));
         assert!(turn.shape.silent > 0.2 && turn.shape.silent < 0.3 && (turn.shape.spoken - 1.6).abs() < 0.2 && turn.shape.voice > 0.7, "{:?}", turn.shape);
         assert!(endings.answered(answer(&segmenter, samples), &mut segmenter, Some(&whole)).is_none(), "it ended already");
+    }
+
+    #[tokio::test]
+    async fn a_longer_wait_holds_for_the_utterance_in_progress() {
+        let (speech, _) = speech("longer", vec![0.2; 60]);
+        let mut endings = Endings::new(speech, Asked { turn: Some(false), fixed: None });
+        // He talks over her: a pause of 0.8 s. She stops, and it may last 2 s again.
+        let mut segmenter = Segmenter::new(Settings::default());
+        segmenter.follow([vec![0.9; 40], vec![0.0; 100]].concat().into_iter());
+        let mut ended = None;
+        for window in 0..140 {
+            if window == 20 {
+                endings.set(Asked { turn: Some(true), fixed: Some(0.8) });
+                segmenter.extend_silence(2.0);
+            }
+            let mut events = segmenter.accept(&vec![0.1; 512]);
+            events.extend(endings.listen(&mut segmenter, Some(&said("No, I think um"))));
+            if endings.asked.is_some() {
+                let answer = endings.answer().await;
+                events.extend(endings.answered(answer, &mut segmenter, Some(&said("No, I think um"))));
+            }
+            if events.iter().any(|event| matches!(event, Event::End(_))) {
+                ended.get_or_insert(window - 39);
+            }
+        }
+        assert!(LONGEST.contains(&ended.unwrap()), "{ended:?}");
+        // A shorter one waits for the next.
+        segmenter.extend_silence(0.8);
+        assert_eq!((segmenter.silence(), segmenter.next_silence()), (2.0, 0.8));
     }
 
     #[test]

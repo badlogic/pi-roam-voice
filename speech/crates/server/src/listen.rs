@@ -190,8 +190,8 @@ fn command(text: &str, segmenter: &mut Segmenter, finals: &mut Finals, endings: 
         }
         Some("vad") => match parse_silence(body.get("silence")).and_then(|silence| Ok((silence, parse_turn(&body)?))) {
             Ok((silence, turn)) => {
-                segmenter.set_silence(silence);
                 endings.set(turn);
+                if endings.on { segmenter.extend_silence(silence) } else { segmenter.set_silence(silence) }
                 out.json(json!({ "type": "vad", "silence": rounded(segmenter.next_silence()) }));
             }
             Err(message) => out.json(json!({ "type": "error", "code": "invalid_config", "message": message })),

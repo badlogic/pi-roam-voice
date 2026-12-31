@@ -198,9 +198,11 @@ export class SpeechPlayback {
 	cancelSpeech(reason: string): void {
 		const was = this.speaking;
 		this.#interruptTtsOnly();
+		// Nothing played: there is no echo to wait for, and the speaker may well go on at once.
+		if (!was) return;
 		this.#deps.onSpeakingChange(false);
 		this.#deps.setMicInputBlockedUntil(Date.now() + 500);
-		if (was) this.#deps.log(`TTS cancelled: ${reason}`);
+		this.#deps.log(`TTS cancelled: ${reason}`);
 	}
 
 	cancelSpeechForBargeIn(): void {

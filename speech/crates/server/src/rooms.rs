@@ -696,7 +696,7 @@ impl Session {
                     self.silence = Some(silence);
                     self.endings.set(turn);
                     if let Some(mic) = &mut self.mic {
-                        mic.segmenter.set_silence(silence);
+                        if self.endings.on { mic.segmenter.extend_silence(silence) } else { mic.segmenter.set_silence(silence) }
                     }
                     self.connection.out.json(json!({ "type": "vad", "silence": rounded(silence) }));
                 }

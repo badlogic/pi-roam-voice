@@ -156,6 +156,18 @@ impl Segmenter {
         self.next_silence = Some(seconds);
     }
 
+    /// `set_silence`, and a longer one holds for the utterance in progress too: the speaker was interrupting, or began right
+    /// after somebody else, when only a short pause was wanted.
+    pub fn extend_silence(&mut self, seconds: f32) {
+        if self.speaking && seconds > self.settings.silence {
+            self.settings.silence = seconds;
+            self.next_silence = None;
+            self.vad.set_silence(seconds + self.settings.linger);
+        } else {
+            self.set_silence(seconds);
+        }
+    }
+
     /// What `silence` will be: the pending change, or the current value.
     pub fn next_silence(&self) -> f32 {
         self.next_silence.unwrap_or(self.settings.silence)
