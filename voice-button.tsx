@@ -1,10 +1,10 @@
 // Voice mode and dictation in a session's composer, beside Send, for whoever may send to the conversation's agent: a
 // waveform (voice mode: talking with each other) and a microphone (dictation: each utterance is sent the same, nothing is
-// read aloud, and the agent answers as ever). A tap on one while the other runs goes over to it without a break. While
-// the speech server can be used, or can be set up on this machine (`voice-setup.tsx`: the first tap asks, then it
+// read aloud, and the agent answers as ever). While one runs, the other's icon is gone. While the speech server can be used, or can be set up on this machine (`voice-setup.tsx`: the first tap asks, then it
 // downloads, then voice mode starts by itself). A tap turns voice mode on (the microphone's permission, the audio
 // unlocked in that tap); on, it is an orb showing what voice mode does (listening, hearing you, the agent working,
-// preparing speech, speaking) that pulses with the sound, beside a mute switch. A tap on the orb stops the speech while
+// preparing speech, speaking) that pulses with the sound, and the microphone is its mute switch. Dictation is the
+// microphone lit; ending it is its mute. Each stays where its icon was. A tap on the orb stops the speech while
 // an answer is read, lets blocked audio play, else turns voice mode off. The state and an error are its label and
 // title; under the composer only an error shows, while it lasts (`VoiceStatus`).
 //
@@ -301,12 +301,7 @@ function VoiceControl({
 	};
 	const press = (speaks: boolean) => {
 		const tap = tapFor(speaks);
-		// The other one while one runs: over to it, without a break.
-		if (on && engine.speaks !== speaks) {
-			remembered.set(key, speaks);
-			return engine.setSpeaks(speaks);
-		}
-		engine.setSpeaks(speaks);
+		engine.speaks = speaks;
 		if (tap === "toggle") return toggle();
 		if (tap === "forget") return forget();
 		refused.delete(key);
@@ -331,7 +326,7 @@ function VoiceControl({
 	const state = engine.waiting > 0 ? t("waiting", engine.waiting) : t(phaseKey(phase));
 	const error = engine.error;
 	const title = error === undefined ? state : `${state}: ${error}`;
-	/** The microphone (dictation) or the waveform (voice mode); the one that runs is the orb. */
+	/** The microphone (dictation) or the waveform (voice mode); while it runs, lit or the orb. */
 	const button = (speaks: boolean) => {
 		// The one that runs, or was tapped last: the setup and an error show on it.
 		const chosen = engine.speaks === speaks;
@@ -367,8 +362,12 @@ function VoiceControl({
 						/>
 					}
 				>
-					{active ? (
+					{active && speaks ? (
 						<span className={styles.orb} data-phase={phase} ref={orb} />
+					) : active ? (
+						<span className={styles.lit} data-phase={phase} ref={orb}>
+							<MicIcon />
+						</span>
 					) : speaks ? (
 						<WaveIcon />
 					) : (
@@ -392,24 +391,42 @@ function VoiceControl({
 			</Tooltip.Root>
 		);
 	};
+	const muteLabel = t(engine.muted ? "unmute" : "mute");
+	/** Voice mode's microphone: it shows whether it hears, and switches that. */
+	const mute = (
+		<Tooltip.Root>
+			<Tooltip.Trigger
+				render={
+					<IconButton
+						aria-label={muteLabel}
+						className={styles.mute}
+						data-voice-mute={engine.muted ? "on" : "off"}
+						density="default"
+						hierarchy="tertiary"
+						onClick={() => engine.setMuted(!engine.muted)}
+					/>
+				}
+			>
+				{engine.muted ? <MicOffIcon /> : <MicIcon />}
+			</Tooltip.Trigger>
+			<Tooltip.Portal>
+				<Tooltip.Positioner side="top">
+					<Tooltip.Popup>{muteLabel}</Tooltip.Popup>
+				</Tooltip.Positioner>
+			</Tooltip.Portal>
+		</Tooltip.Root>
+	);
 	return (
 		<span className={styles.control} data-voice={on ? phase : ready ? "off" : setup?.state}>
-			{on ? (
-				<IconButton
-					aria-label={engine.muted ? t("unmute") : t("mute")}
-					aria-pressed={engine.muted}
-					className={styles.mute}
-					data-voice-mute={engine.muted ? "on" : "off"}
-					density="default"
-					hierarchy="tertiary"
-					onClick={() => engine.setMuted(!engine.muted)}
-				>
-					{/* Struck through either way: the plain microphone beside it is dictation. */}
-					<MicOffIcon />
+			{on && engine.speaks ? mute : button(false)}
+			{on && !engine.speaks ? (
+				// The waveform's place, so that the microphone stays where it was tapped.
+				<IconButton aria-hidden className={styles.place} density="default" disabled hierarchy="tertiary">
+					<WaveIcon />
 				</IconButton>
-			) : null}
-			{button(false)}
-			{button(true)}
+			) : (
+				button(true)
+			)}
 			{open ? <SetupSheet onClose={sheet.close} onWait={() => wait(engine.speaks)} /> : null}
 		</span>
 	);
@@ -564,7 +581,7 @@ function useVoiceEngine({
 			if (document.hidden || !remembered.has(key) || engine.running || engine.phase === "error") return;
 			// One microphone per conversation in the page: a second composer of it (another pane) starts none.
 			if (othersRunning(key, engine)) return;
-			engine.setSpeaks(remembered.speaks(key) ?? true);
+			engine.speaks = remembered.speaks(key) ?? true;
 			void engine.start(remembered.left(key));
 		};
 		const starting = setTimeout(start);

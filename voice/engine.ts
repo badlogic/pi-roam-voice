@@ -459,30 +459,9 @@ export class VoiceEngine {
 		return this.#speaks;
 	}
 
-	/**
-	 * Voice mode or dictation, also while it runs: the microphone and the room stay, so nothing said meanwhile is lost.
-	 * Call from a user gesture (the audio's playback).
-	 */
-	setSpeaks(speaks: boolean): void {
-		if (speaks === this.#speaks) return;
-		if (this.#running) this.#log(speaks ? "voice mode" : "dictation");
-		if (this.#running && !speaks) {
-			this.#muteCurrent("dictation");
-			this.#playback.close();
-			this.audioBlocked = false;
-			this.#clearError();
-		}
-		this.#speaks = speaks;
-		if (!this.#running) return;
-		if (speaks) {
-			// What was answered until now stays unread.
-			this.#baseline = undefined;
-			const view = this.#currentView();
-			if (view) this.#prime(view, "at voice mode");
-			this.#playback.unlock();
-			this.#sendConfig();
-		}
-		this.#update();
+	/** Voice mode or dictation, for its next start. */
+	set speaks(speaks: boolean) {
+		if (!this.#running) this.#speaks = speaks;
 	}
 
 	/** Whether this browser has the answers read aloud. */
@@ -527,7 +506,8 @@ export class VoiceEngine {
 		this.#running = true;
 		this.error = undefined;
 		this.audioBlocked = false;
-		this.#muted = left?.muted ?? false;
+		// Dictation has no switch to unmute with.
+		this.#muted = this.#speaks && (left?.muted ?? false);
 		this.#set("connecting");
 		this.#baseline = undefined;
 		this.#skip.clear();

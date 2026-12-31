@@ -8,15 +8,15 @@ voice mode is on, the conversation's prompt asks for short spoken answers.
 ## For people
 
 - **Dictate:** tap the microphone beside Send, in a session or on the start page, where the first words make the session. Each pause sends what you said as your message; nothing is read
-  aloud, and the agent answers in writing as ever. A message stops what it is doing, as in voice mode; "stop" stops it, too.
-- **Voice mode:** tap the waveform. A tap on one of the two while the other runs goes over to it without a break; a tap on the
-  one that runs ends it. The first time, the browser asks for the microphone. The icon becomes an orb: listening (breathing), hearing you (green), the agent working (spinning amber),
+  aloud, and the agent answers in writing as ever. A message stops what it is doing, as in voice mode; "stop" stops it, too. The
+  microphone is lit meanwhile; tap it to end.
+- **Voice mode:** tap the waveform. The first time, the browser asks for the microphone. The icon becomes an orb: listening (breathing), hearing you (green), the agent working (spinning amber),
   preparing speech (faint violet), speaking (violet). It pulses with the sound. Nothing shows under the composer while
   voice mode works; an error shows there in plain words until it is fixed.
 - **Talk.** Each pause sends what you said as your message. Talk over an answer to stop it; say "stop" (or "be
   quiet", "never mind") to stop the agent too.
-- **Tap the orb** while an answer is read to stop the reading; tap it again to turn voice mode off. The small
-  microphone beside it mutes you while keeping voice mode on.
+- **Tap the orb** while an answer is read to stop the reading; tap it again to turn voice mode off. The
+  microphone beside it shows whether you are heard: tap it to mute (crossed out, red), and again to unmute.
 - **Your settings → Voice:** the language it speaks, the speed (Supertonic) and the pause before what you said is sent:
   yours, in every conversation and on every browser. The model and the voice are [the whole Pi's](#the-model-and-the-voice).
 - **On a phone:** the tap that turns voice mode on also unlocks the audio (iOS Safari plays audio only after a tap).

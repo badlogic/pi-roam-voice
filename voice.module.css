@@ -11,7 +11,7 @@
 	position: relative;
 }
 
-.mute[aria-pressed="true"] {
+.mute[data-voice-mute="on"] {
 	color: var(--semantic-color-text-negative);
 }
 
@@ -45,6 +45,35 @@
 		transform 70ms linear,
 		box-shadow 70ms linear,
 		background 300ms;
+}
+
+/* Dictation: the microphone, lit; green while it hears somebody. */
+.lit {
+	--level: 0;
+	--lit: #5b6cff;
+	display: grid;
+	place-items: center;
+	inline-size: 28px;
+	block-size: 28px;
+	border-radius: 50%;
+	color: #fff;
+	background: var(--lit);
+	box-shadow: 0 0 0 calc(var(--level) * 6px) color-mix(in srgb, var(--lit) 35%, transparent);
+	transition:
+		box-shadow 70ms linear,
+		background 300ms;
+}
+
+.lit[data-phase="hearing"] {
+	--lit: #1f9d58;
+}
+
+.lit[data-phase="connecting"] {
+	opacity: 0.5;
+}
+
+.place {
+	visibility: hidden;
 }
 
 .orb[data-phase="listening"] {
