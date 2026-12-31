@@ -95,6 +95,10 @@ impl Heard {
     }
 }
 
+/// The characters of a turn beside another room: a sentence, or two short ones. With more the other waits too long; with
+/// one short sentence each, two rooms need more time than they speak (measured on 4 fast cores).
+const SHARE: usize = 45;
+
 /// What a room does next.
 enum Next {
     /// Goes, one after another, each of one utterance or several.
@@ -254,7 +258,7 @@ impl Inner {
     }
 
     /// Takes what to say next. `begins`: how long Qwen takes to its first sound; `shared`: another room speaks with it too, so
-    /// each says one sentence, then lets the other.
+    /// each says a sentence or two short ones, then lets the other.
     fn next(&mut self, begins: Duration, shared: bool) -> Next {
         let Some(first) = self.pending.front() else { return Next::Rest };
         if matches!(first.say.voice, Voice::Quick(_)) {
@@ -266,7 +270,7 @@ impl Inner {
         let mut goes: Vec<usize> = vec![];
         let mut taken = 0;
         while goes.len() < most {
-            let (count, full) = if shared { (1, true) } else { self.go(taken) };
+            let (count, full) = if shared { (self.turn(left), true) } else { self.go(taken) };
             // One that isn't full may still grow, and says so for itself alone.
             if count == 0 || (!full && !goes.is_empty()) {
                 break;
@@ -279,6 +283,18 @@ impl Inner {
             taken += count;
         }
         Next::Say(goes.into_iter().map(|count| self.pending.drain(..count).collect()).collect())
+    }
+
+    /// How many of the waiting utterances make a turn while another room speaks too: one while nothing is heard, else as
+    /// many as give `SHARE` characters. Each turn costs the reading of the voice again, dear for a short sentence.
+    fn turn(&self, left: Duration) -> usize {
+        let most = self.go(0).0;
+        let mut chars = 0;
+        let enough = self.pending.iter().take(most).position(|one| {
+            chars += one.say.texts[0].chars().count();
+            left.is_zero() || chars >= SHARE
+        });
+        enough.map_or(most, |last| last + 1)
     }
 
     /// How many of the waiting utterances from `from` on go together, and whether nothing that comes later would.
@@ -967,7 +983,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn two_rooms_take_turns_sentence_by_sentence() {
+    async fn two_rooms_take_turns() {
         let (speech, dir, voice, told) = teller("two", 0.4);
         let rooms = ["p2-one", "p2-two"].map(|id| {
             let room = Room::open(id, speech.clone());
@@ -978,12 +994,13 @@ mod tests {
             speech.speaks(id);
             room
         });
-        ask(&rooms[0], &["A one.", "A two.", "A three."]);
-        ask(&rooms[1], &["B one.", "B two.", "B three."]);
-        let all = tokio::task::spawn_blocking(move || (0..6).map(|_| told.recv_timeout(Duration::from_secs(5)).unwrap().0).collect::<Vec<_>>());
+        let long = |name: &str| format!("{name} is a sentence long enough for a turn alone.");
+        ask(&rooms[0], &["A one.", "A two.", &long("A three")]);
+        ask(&rooms[1], &["B one.", &long("B two"), "B three."]);
+        let all = tokio::task::spawn_blocking(move || (0..5).map(|_| told.recv_timeout(Duration::from_secs(5)).unwrap().0).collect::<Vec<_>>());
         let all = all.await.unwrap();
-        let place = |text: &str| all.iter().position(|one| one == text).unwrap_or_else(|| panic!("{text} alone in {all:?}"));
-        for (before, after) in [("A one.", "B two."), ("B one.", "A two."), ("A two.", "B three."), ("B two.", "A three.")] {
+        let place = |text: &str| all.iter().position(|one| one.starts_with(text)).unwrap_or_else(|| panic!("{text} alone in {all:?}"));
+        for (before, after) in [("A one.", "B two"), ("B one.", "A two. A three"), ("A two.", "B three."), ("B two", "B three.")] {
             assert!(place(before) < place(after), "{all:?}");
         }
         speech.unwant("p2-two");

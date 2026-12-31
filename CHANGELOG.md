@@ -9,8 +9,7 @@
 
 ### Changed
 
-- When two people listen to Qwen at once, their answers take turns sentence by sentence, and whoever hears nothing yet comes
-  first. Supertonic doesn't wait for Qwen.
+- When two people listen to Qwen at once, their answers take turns, and whoever hears nothing yet comes first. Supertonic doesn't wait for Qwen.
 - Supertonic and Qwen stay loaded together while both are in use; before, each change loaded the other one again.
 - On a laptop's battery Qwen takes about half the processor cores for what it makes ahead; the first sound is as fast as ever.
 - Qwen's engine is faster again; the model and the voices stay the same.
