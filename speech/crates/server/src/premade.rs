@@ -79,7 +79,7 @@ mod tests {
 
     #[test]
     fn all_are_there_whole() {
-        assert_eq!(PREMADE.len(), 2 + 10 * 2);
+        assert_eq!(PREMADE.len(), 2 + 10 * 9);
         let mut ids: Vec<&str> = PREMADE.iter().map(|voice| voice.id.as_str()).collect();
         ids.sort_unstable();
         ids.dedup();
