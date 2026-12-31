@@ -106,8 +106,10 @@ impl Endings {
     /// After the segmenter took audio: asks when it is time to, and ends the utterance when enough is known. `said`:
     /// what was said up to this pause, once it is decoded.
     pub fn listen(&mut self, segmenter: &mut Segmenter, said: Option<&Said>) -> Option<Event> {
-        // None of an earlier pause.
-        self.latest = segmenter.silent().and_then(|silent| self.heard_from(segmenter, silent)).map(|(sure, _)| sure);
+        // None of an earlier pause; that of an utterance just ended stays for `why`.
+        if segmenter.speaking {
+            self.latest = segmenter.silent().and_then(|silent| self.heard_from(segmenter, silent)).map(|(sure, _)| sure);
+        }
         let event = self.decide(segmenter, said);
         if event.is_none() && segmenter.silent().is_some() {
             self.ask(segmenter);
@@ -472,6 +474,30 @@ mod tests {
         assert_eq!((turn.why, turn.sure), (Why::Finished(1.0), Some(1.0)));
         assert!(turn.shape.silent > 0.2 && turn.shape.silent < 0.3 && (turn.shape.spoken - 1.6).abs() < 0.2 && turn.shape.voice > 0.7, "{:?}", turn.shape);
         assert!(endings.answered(answer(&segmenter, samples), &mut segmenter, Some(&whole)).is_none(), "it ended already");
+    }
+
+    #[tokio::test]
+    async fn the_models_last_word_is_known_when_a_pause_ends_it() {
+        for (on, silence) in [(false, 0.8), (true, 2.0)] {
+            let (speech, _) = speech("last", vec![0.21; 60]);
+            let mut endings = Endings::new(speech, Asked { turn: Some(on), fixed: None });
+            let mut segmenter = Segmenter::new(Settings { silence, ..Default::default() });
+            segmenter.follow([vec![0.9; 40], vec![0.0; 100]].concat().into_iter());
+            let text = said("I looked at the file and");
+            let turn = loop {
+                let mut events = segmenter.accept(&vec![0.1; 512]);
+                events.extend(endings.listen(&mut segmenter, Some(&text)));
+                if events.iter().any(|event| matches!(event, Event::End(_))) {
+                    break endings.why(&segmenter);
+                }
+                if endings.asked.is_some() {
+                    let answer = endings.answer().await;
+                    assert!(endings.answered(answer, &mut segmenter, Some(&text)).is_none());
+                }
+            };
+            assert_eq!(turn.sure, Some(0.21), "{on}");
+            assert!(turn.open("I looked at it.") && (turn.shape.silent - silence - 0.25).abs() < 0.05, "{on}: {:?}", turn.shape);
+        }
     }
 
     #[tokio::test]
