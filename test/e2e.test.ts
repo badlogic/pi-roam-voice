@@ -114,11 +114,12 @@ async function setUp(url: string, token: string): Promise<void> {
 }
 
 /** A voice room's socket for `who`: its messages as they come, and a way to wait for one. */
-async function room(who: Signed) {
-	const { url } = await as(who, async (ctx) =>
-		(await ctx.get(VoiceService, {})).roomUrl({ session, conversation: CONVERSATION }, ctx),
-	);
-	const socket = new WebSocket(`ws://127.0.0.1:${t.port}${url}`);
+async function room(who: Signed, at: "conversation" | "start" = "conversation", more = "") {
+	const { url } = await as(who, async (ctx) => {
+		const service = await ctx.get(VoiceService, {});
+		return at === "start" ? service.startUrl({}, ctx) : service.roomUrl({ session, conversation: CONVERSATION }, ctx);
+	});
+	const socket = new WebSocket(`ws://127.0.0.1:${t.port}${url}${more}`);
 	socket.binaryType = "arraybuffer";
 	const texts: { type: string; [key: string]: unknown }[] = [];
 	const frames: Uint8Array[] = [];
@@ -490,6 +491,22 @@ describe("a person's voice room", () => {
 		);
 		assert.equal(connection.audioBytes, 640);
 		r.socket.close();
+	});
+
+	it("is one of its own at each start of a session, and says when nothing will be said in it", async () => {
+		const rooms: (string | undefined)[] = [];
+		for (const more of ["", "&quiet=1"]) {
+			const r = await room(anna, "start", more);
+			await r.wait(() => r.texts.some((m) => m.type === "welcome"), "welcome");
+			r.socket.send(new Uint8Array(640));
+			await r.wait(() => r.texts.some((m) => m.type === "final"), "the transcript");
+			const connection = fake.rooms.at(-1)!;
+			assert.equal(connection.quiet, more !== "");
+			assert.equal(connection.headers.role, "owner");
+			rooms.push(connection.headers.room);
+			r.socket.close();
+		}
+		assert.notEqual(rooms[0], rooms[1]);
 	});
 
 	it("is refused for a reader who may not send to the session's agent", async () => {

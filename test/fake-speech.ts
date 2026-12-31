@@ -10,6 +10,8 @@ import { WebSocketServer } from "ws";
 
 /** What the room was told by one connection. */
 export type RoomConnection = {
+	/** Nothing will be said in it (dictation). */
+	readonly quiet: boolean;
 	readonly headers: Record<string, string | undefined>;
 	readonly commands: { type?: string; [key: string]: unknown }[];
 	audioBytes: number;
@@ -187,7 +189,7 @@ export async function fakeSpeech(token: string): Promise<FakeSpeech> {
 	});
 	const sockets = new WebSocketServer({ noServer: true });
 	server.on("upgrade", (request, socket, head) => {
-		if (request.url !== "/room" || !authorized(request)) {
+		if (!/^\/room(\?|$)/.test(request.url ?? "") || !authorized(request)) {
 			socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
 			return;
 		}
@@ -203,6 +205,7 @@ export async function fakeSpeech(token: string): Promise<FakeSpeech> {
 					name: header("x-participant-name"),
 					role: header("x-participant-role"),
 				},
+				quiet: request.url!.includes("quiet=1"),
 				commands: [],
 				audioBytes: 0,
 			};

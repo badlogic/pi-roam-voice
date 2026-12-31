@@ -205,6 +205,7 @@ Open a session, tap the microphone beside Send, and allow the microphone. Pick y
 | `worker.ts` | `VoiceMode` on the session's worker, the `voice` prompt section and the agents' tools |
 | `web.tsx` | the page's registrations |
 | `voice-button.tsx` | the composer's microphone and orb, and the setup's state or an error under the composer |
+| `start.ts` | voice mode begun on the start page: how it goes over to the session the first words make |
 | `voice-setup.tsx` | what a tap on the microphone does before voice mode is set up |
 | `downloads.tsx`, `parts.ts` | the list of downloads |
 | `models.tsx` | the Speech service's page: the model, its voices |
