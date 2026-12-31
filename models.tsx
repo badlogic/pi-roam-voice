@@ -402,7 +402,9 @@ function VoiceRows({
 	const mine = (locale ?? navigator.language).slice(0, 2);
 	const [shown = [languageOf(offer, chosen), mine, "en"].find((id) => recorded.some((each) => each.id === id)), show] =
 		useState<string>();
-	const all = recorded.length > 1 && shown !== undefined ? inLanguage(offer, shown, true) : (offer?.voices ?? []);
+	const one = recorded.length > 1 && shown !== undefined;
+	// Those somebody added come first.
+	const all = one ? [...inLanguage(offer, ""), ...inLanguage(offer, shown)] : (offer?.voices ?? []);
 	// A sample ends with the page.
 	useEffect(() => stopSample, []);
 	const play = (voice: string) => {
@@ -419,7 +421,7 @@ function VoiceRows({
 	return (
 		<>
 			<h3 className={styles.group}>{t("voice")}</h3>
-			{recorded.length > 1 && shown !== undefined ? (
+			{one ? (
 				<RowList>
 					<PickRow
 						data={{ "data-voice-shown": shown }}

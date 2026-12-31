@@ -49,8 +49,8 @@ These voices (`speech/crates/server/assets/voices/premade.bin`, inside the execu
 Supertone Inc.: its ten voices said some ten seconds in each of nine languages. The file holds what Qwen3-TTS needs of that, and
 the words said, not the recordings. The use restrictions of Supertonic 3's licence, BigScience Open RAIL-M (section III and
 Attachment A, whole in [licenses/supertonic-3-OpenRAIL-M.txt](licenses/supertonic-3-OpenRAIL-M.txt)), apply to these voices too:
-whoever uses or passes them on has to keep to them and pass them on. Among them: no harm to minors, no deceiving
-others with false information, no discrimination, and always saying that a machine speaks.
+whoever uses or passes them on has to keep to them and pass them on. Among them: no harm to minors, no
+impersonating others, no discrimination, no medical advice, and saying that a machine speaks where the speech is published.
 
 ## Parakeet TDT 0.6B v3: speech to text
 

@@ -40,12 +40,9 @@ export const languageOf = (offer: Offer, voice: string): string => {
 	return found !== undefined && "language" in found ? String(found.language) : "";
 };
 
-/** The voices recorded in `language`; with `others`, those whose language isn't known, too. */
-export const inLanguage = (offer: Offer, language: string, others = false) =>
-	(offer?.voices ?? []).filter(({ id }) => {
-		const own = languageOf(offer, id);
-		return own === language || (others && own === "");
-	});
+/** The voices recorded in `language` (`""`: those whose language isn't known). */
+export const inLanguage = (offer: Offer, language: string) =>
+	(offer?.voices ?? []).filter(({ id }) => languageOf(offer, id) === language);
 
 /** The voice `model` speaks in: the one chosen for it, while it is there, else its first; "" when it has none. */
 export function voiceOf(voices: Voices | null | undefined, speaker: Speaker | null, model: Model): string {
