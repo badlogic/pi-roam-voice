@@ -1,25 +1,27 @@
 //! The engines as the server uses them: loaded when somebody connects, kept warm while anyone is there, unloaded when
-//! idle; one utterance spoken at a time, finals before interims.
+//! idle; one utterance spoken at a time (`Turns`), finals before interims.
 //!
 //! **Cold starts.** An idle process's memory ends up in swap, and the first answer then waits seconds for the disk. So
 //! an idle server holds no models at all (nothing to swap out; they load from the page cache in a second or two), a
 //! connection loads them before anybody has spoken, and while someone is connected a tiny run every `WARM` keeps every
 //! weight in use.
 //!
-//! **One voice's engine at a time.** Supertonic or Qwen, whichever spoke last or was asked for last (`prepare`): the other
-//! is unloaded first, so that both never take memory together.
+//! **No engine nobody wants.** Supertonic or Qwen, whichever is asked for; the other is unloaded first, so that both take
+//! memory together only while rooms want both (`want`).
 
 use crate::models::{Models, State};
 use crate::natural::{self, Made, Natural, Qwen, Voices};
 use crate::segmenter::{Segmenter, Settings};
 use crate::text::sentences;
+use crate::turns::{Turn, Turns};
 use anyhow::{bail, ensure, Context, Result};
 use speech_engine::{Sentence, Stt, Tts, SAMPLE_RATE};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::{mpsc, Mutex as FairMutex, OwnedMutexGuard, Semaphore};
+use tokio::sync::{mpsc, Semaphore};
 
 pub const NOT_READY: &str = "the speech recognizer is not downloaded yet";
 const NO_SUPERTONIC: &str = "Supertonic is not downloaded";
@@ -80,11 +82,38 @@ pub struct Say {
     pub heard: Duration,
 }
 
-/// The engine that speaks.
-enum Speaker {
-    Quick(Box<dyn Tts>),
-    Natural(Box<dyn Natural>),
+/// The engines that speak, while they are loaded.
+#[derive(Default)]
+struct Speakers {
+    quick: Option<Box<dyn Tts>>,
+    natural: Option<Box<dyn Natural>>,
 }
+
+impl Speakers {
+    /// Unloads the ones named; whether there was one.
+    fn unload(&mut self, quick: bool, natural: bool) -> bool {
+        let gone = (self.quick.take_if(|_| quick).is_some(), self.natural.take_if(|_| natural).is_some());
+        if gone.0 || gone.1 {
+            give_back();
+        }
+        gone.0 || gone.1
+    }
+
+    fn any(&self) -> bool {
+        self.quick.is_some() || self.natural.is_some()
+    }
+}
+
+/// What a room is about.
+struct Wish {
+    /// Qwen speaks there, else Supertonic.
+    natural: bool,
+    spoke: Option<Instant>,
+}
+
+/// How long after its last words a room counts as speaking: its next answer in the same conversation shouldn't wait for
+/// all that another one has made together.
+const SPEAKING: Duration = Duration::from_secs(120);
 
 /// Loads `Natural` for the voices given.
 type Load = dyn Fn(&Voices) -> Result<Box<dyn Natural>> + Send + Sync;
@@ -174,8 +203,9 @@ pub struct Speech {
     pub supertonic: Arc<Models>,
     pub naturals: Arc<Naturals>,
     stt: Slot<dyn Stt>,
-    /// One utterance at a time, in the order asked.
-    speaker: Arc<FairMutex<Option<Speaker>>>,
+    speakers: Arc<Turns<Speakers>>,
+    /// The open rooms, by their ids.
+    rooms: Mutex<HashMap<String, Wish>>,
     /// The last one asked for was `Natural`: the next connection loads it.
     natural: AtomicBool,
     /// Milliseconds to Qwen's last first sound.
@@ -210,7 +240,8 @@ impl Speech {
             supertonic,
             naturals: Arc::new(naturals),
             stt: Slot(Mutex::new(None)),
-            speaker: Arc::default(),
+            speakers: Arc::default(),
+            rooms: Mutex::default(),
             natural: AtomicBool::new(false),
             begins: AtomicU64::new(1000),
             finals: Semaphore::new(2),
@@ -236,41 +267,67 @@ impl Speech {
         *self.used.lock().unwrap() = Instant::now();
     }
 
-    /// The turn to speak; waits for it.
-    async fn turn(&self) -> OwnedMutexGuard<Option<Speaker>> {
-        self.speaker.clone().lock_owned().await
+    /// The turn to speak, for something asked for now; waits for it.
+    async fn turn(&self) -> Turn<Speakers> {
+        self.speakers.turn(Instant::now()).await
     }
 
-    /// Supertonic, loaded into `turn`. Blocking.
-    fn quick<'a>(&self, turn: &'a mut Option<Speaker>) -> Result<&'a dyn Tts> {
+    /// Notes that room `id` speaks with Qwen or with Supertonic.
+    pub fn want(&self, id: &str, voice: &Voice) {
+        let natural = matches!(voice, Voice::Natural(_));
+        self.rooms.lock().unwrap().entry(id.into()).and_modify(|wish| wish.natural = natural).or_insert(Wish { natural, spoke: None });
+    }
+
+    /// Room `id` is gone.
+    pub fn unwant(&self, id: &str) {
+        self.rooms.lock().unwrap().remove(id);
+    }
+
+    /// Notes that room `id` speaks now.
+    pub fn speaks(&self, id: &str) {
+        if let Some(wish) = self.rooms.lock().unwrap().get_mut(id) {
+            wish.spoke = Some(Instant::now());
+        }
+    }
+
+    /// Whether another room than `id` speaks too, with Qwen.
+    pub fn shared(&self, id: &str) -> bool {
+        let speaking = |wish: &Wish| wish.natural && wish.spoke.is_some_and(|at| at.elapsed() < SPEAKING);
+        self.rooms.lock().unwrap().iter().any(|(other, wish)| other != id && speaking(wish))
+    }
+
+    fn wanted(&self, natural: bool) -> bool {
+        self.rooms.lock().unwrap().values().any(|wish| wish.natural == natural)
+    }
+
+    /// Supertonic, loaded. Blocking.
+    fn quick<'a>(&self, speakers: &'a mut Speakers) -> Result<&'a dyn Tts> {
         ensure!(self.supertonic.ready(), NO_SUPERTONIC);
         self.touch();
         self.natural.store(false, Ordering::SeqCst);
-        if !matches!(turn, Some(Speaker::Quick(_))) {
-            unload(turn);
-            *turn = Some(Speaker::Quick(timed("Supertonic", || speech_engine::load_tts(&self.supertonic.dir))?));
+        if speakers.quick.is_none() {
+            speakers.unload(false, !self.wanted(true));
+            speakers.quick = Some(timed("Supertonic", || speech_engine::load_tts(&self.supertonic.dir))?);
         }
-        let Some(Speaker::Quick(tts)) = turn else { unreachable!() };
-        Ok(&**tts)
+        Ok(&**speakers.quick.as_ref().unwrap())
     }
 
-    /// Qwen, loaded into `turn`. Blocking.
-    fn natural<'a>(&self, turn: &'a mut Option<Speaker>) -> Result<&'a mut dyn Natural> {
+    /// Qwen, loaded. Blocking.
+    fn natural<'a>(&self, speakers: &'a mut Speakers) -> Result<&'a mut dyn Natural> {
         if let Some(trouble) = self.naturals.trouble() {
             bail!("{trouble}");
         }
         self.touch();
         self.natural.store(true, Ordering::SeqCst);
-        self.load_natural(turn)
+        self.load_natural(speakers)
     }
 
-    fn load_natural<'a>(&self, turn: &'a mut Option<Speaker>) -> Result<&'a mut dyn Natural> {
-        if !matches!(turn, Some(Speaker::Natural(_))) {
-            unload(turn);
-            *turn = Some(Speaker::Natural(timed("Qwen", || (self.naturals.load)(&self.naturals.voices))?));
+    fn load_natural<'a>(&self, speakers: &'a mut Speakers) -> Result<&'a mut dyn Natural> {
+        if speakers.natural.is_none() {
+            speakers.unload(!self.wanted(false), false);
+            speakers.natural = Some(timed("Qwen", || (self.naturals.load)(&self.naturals.voices))?);
         }
-        let Some(Speaker::Natural(natural)) = turn else { unreachable!() };
-        Ok(&mut **natural)
+        Ok(&mut **speakers.natural.as_mut().unwrap())
     }
 
     /// Has `voice` ready before it is asked to speak.
@@ -291,7 +348,7 @@ impl Speech {
 
     /// Tries Qwen out after its download: how fast it speaks here. Blocking, on a thread of its own.
     fn measure(&self) -> Result<()> {
-        let mut turn = self.speaker.clone().blocking_lock_owned();
+        let mut turn = self.speakers.blocking(Instant::now());
         let natural = self.load_natural(&mut turn)?;
         let (samples, said) = natural::stand_in();
         let file = natural.learn(&samples, natural::SAMPLE_RATE, said)?;
@@ -300,7 +357,7 @@ impl Speech {
         speed.write(&self.naturals.models.dir)?;
         *self.naturals.speed.lock().unwrap() = Some(speed);
         if !speed.enough() {
-            unload(&mut turn);
+            turn.unload(false, true);
         }
         Ok(())
     }
@@ -309,9 +366,7 @@ impl Speech {
     pub async fn remove_supertonic(self: &Arc<Self>) -> Result<()> {
         let models = self.supertonic.clone();
         let mut turn = self.turn().await;
-        if matches!(*turn, Some(Speaker::Quick(_))) {
-            unload(&mut turn);
-        }
+        turn.unload(true, false);
         tokio::task::spawn_blocking(move || models.remove()).await?
     }
 
@@ -332,9 +387,9 @@ impl Speech {
         let naturals = self.naturals.clone();
         tokio::task::spawn_blocking(move || {
             let found = naturals.voices.remove(&id)?;
-            match turn.as_mut() {
-                Some(Speaker::Natural(natural)) => natural.forget(&id),
-                _ => natural::forget_all(&naturals.models.dir),
+            match &mut turn.natural {
+                Some(natural) => natural.forget(&id),
+                None => natural::forget_all(&naturals.models.dir),
             }
             Ok(found)
         })
@@ -348,9 +403,7 @@ impl Speech {
         let models = naturals.models.clone();
         tokio::task::spawn_blocking(move || models.stop()).await?;
         let mut turn = self.turn().await;
-        if matches!(*turn, Some(Speaker::Natural(_))) {
-            unload(&mut turn);
-        }
+        turn.unload(false, true);
         self.natural.store(false, Ordering::SeqCst);
         *naturals.speed.lock().unwrap() = None;
         tokio::task::spawn_blocking(move || naturals.models.remove()).await?
@@ -377,7 +430,7 @@ impl Speech {
             tokio::spawn(async move {
                 let mut turn = speech.turn().await;
                 // The one that spoke last stays: whoever connected may well want it.
-                if turn.is_some() {
+                if turn.any() {
                     return;
                 }
                 let result = tokio::task::spawn_blocking(move || {
@@ -409,7 +462,7 @@ impl Speech {
                 if quiet > self.idle {
                     let mut turn = self.turn().await;
                     // `|`: both.
-                    if turn.take().is_some() | self.stt.clear() {
+                    if turn.unload(true, true) | self.stt.clear() {
                         give_back();
                         eprintln!("speech: models unloaded after {} s without use", quiet.as_secs());
                     }
@@ -418,16 +471,17 @@ impl Speech {
                 warmed = Instant::now();
                 let speech = self.clone();
                 let mut turn = self.turn().await;
+                // One that spoke only a sample, or for a room that is gone.
+                if turn.quick.is_some() && turn.natural.is_some() {
+                    turn.unload(!self.wanted(false), !self.wanted(true) && self.wanted(false));
+                }
                 let _ = tokio::task::spawn_blocking(move || -> Result<()> {
                     let used = *speech.used.lock().unwrap();
                     speech.stt()?.transcribe(&[0.0; 8_000], &AtomicBool::new(false))?;
-                    match turn.as_mut() {
-                        Some(Speaker::Quick(tts)) => {
-                            let hello = Sentence { text: "Yes.", voice: speech_engine::VOICES[0].0, speed: 1.0, language: "en", seed: None };
-                            tts.say(&hello, &AtomicBool::new(false), &mut |_| {})?;
-                        }
-                        // Its weights lie in a file the system maps: nothing of them goes to swap.
-                        Some(Speaker::Natural(_)) | None => {}
+                    // Qwen's weights lie in a file the system maps: nothing of them goes to swap.
+                    if let Some(tts) = &turn.quick {
+                        let hello = Sentence { text: "Yes.", voice: speech_engine::VOICES[0].0, speed: 1.0, language: "en", seed: None };
+                        tts.say(&hello, &AtomicBool::new(false), &mut |_| {})?;
                     }
                     *speech.used.lock().unwrap() = used;
                     Ok(())
@@ -443,7 +497,7 @@ impl Speech {
 
     /// Says `say` into `chunks`, each the number of its text and 16-bit PCM, sentence by sentence (Qwen: a few at a time); ends early once `stop` is set.
     pub async fn say(self: &Arc<Self>, say: Say, stop: Arc<AtomicBool>, chunks: mpsc::UnboundedSender<(usize, Vec<u8>)>) -> Result<()> {
-        let mut turn = self.turn().await;
+        let mut turn = self.speakers.turn(Instant::now() + say.heard).await;
         if stop.load(Ordering::Relaxed) {
             return Ok(());
         }
@@ -589,13 +643,6 @@ pub fn pcm16(samples: &[f32], gap: usize) -> Vec<u8> {
     pcm.reserve(samples.len() * 2);
     pcm.extend(samples.iter().flat_map(|s| ((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()));
     pcm
-}
-
-/// Unloads who speaks, before another is loaded.
-fn unload(turn: &mut Option<Speaker>) {
-    if turn.take().is_some() {
-        give_back();
-    }
 }
 
 fn timed<T>(what: &str, load: impl FnOnce() -> Result<T>) -> Result<T> {

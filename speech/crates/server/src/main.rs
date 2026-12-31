@@ -14,6 +14,7 @@ mod socket;
 mod speech;
 mod stream;
 mod text;
+mod turns;
 mod vad;
 
 use anyhow::{bail, ensure, Context, Result};

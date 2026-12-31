@@ -185,11 +185,14 @@ impl Hub {
         Ok(())
     }
 
-    fn leave(&self, room: &Arc<Room>, connection: &Arc<Connection>) {
+    /// Whether the room is gone with it.
+    fn leave(&self, room: &Arc<Room>, connection: &Arc<Connection>) -> bool {
         let mut rooms = self.rooms.lock().unwrap();
-        if room.exit(connection) {
+        let empty = room.exit(connection);
+        if empty {
             rooms.remove(&room.id);
         }
+        empty
     }
 }
 
@@ -250,19 +253,20 @@ impl Inner {
         }
     }
 
-    /// Takes what to say next. `begins`: how long Qwen takes to its first sound.
-    fn next(&mut self, begins: Duration) -> Next {
+    /// Takes what to say next. `begins`: how long Qwen takes to its first sound; `shared`: another room speaks with it too, so
+    /// each says one sentence, then lets the other.
+    fn next(&mut self, begins: Duration, shared: bool) -> Next {
         let Some(first) = self.pending.front() else { return Next::Rest };
         if matches!(first.say.voice, Voice::Quick(_)) {
             return Next::Say(vec![self.pending.pop_front().into_iter().collect()]);
         }
         let left = self.heard.left();
         // Nothing is heard: the first go alone, for its first sound's sake.
-        let most = if left.is_zero() { 1 } else { TOGETHER };
+        let most = if left.is_zero() || shared { 1 } else { TOGETHER };
         let mut goes: Vec<usize> = vec![];
         let mut taken = 0;
         while goes.len() < most {
-            let (count, full) = self.go(taken);
+            let (count, full) = if shared { (1, true) } else { self.go(taken) };
             // One that isn't full may still grow, and says so for itself alone.
             if count == 0 || (!full && !goes.is_empty()) {
                 break;
@@ -421,7 +425,7 @@ impl Room {
             let begins = Duration::from_millis(speech.begins.load(Ordering::Relaxed));
             let next = {
                 let mut inner = room.inner.lock().unwrap();
-                let next = inner.next(begins);
+                let next = inner.next(begins, speech.shared(&room.id));
                 if let Next::Say(goes) = &next {
                     inner.start(&goes[0], &goes[0][0].stop);
                     inner.together = goes[1..].iter().flatten().map(|one| one.id.clone()).collect();
@@ -465,7 +469,9 @@ impl Room {
                 inner.connections.iter().for_each(|c| c.out.push(Message::Binary(data.clone())));
             }
         };
+        speech.speaks(&self.id);
         let (result, ()) = tokio::join!(speech.say(say, stop.clone(), chunks), send);
+        speech.speaks(&self.id);
         let mut inner = self.inner.lock().unwrap();
         inner.current = None;
         inner.together.clear();
@@ -595,7 +601,9 @@ pub async fn handle(State(app): State<Arc<App>>, Query(query): Query<HashMap<Str
                 }
             }
         }
-        hub.leave(&room, &connection);
+        if hub.leave(&room, &connection) {
+            app.speech.unwant(&room.id);
+        }
         let backlog = out.backlog();
         if backlog > 0 {
             eprintln!("room {}: {}/{} left with {backlog} bytes waiting", room.id, connection.pid, connection.cid);
@@ -674,6 +682,7 @@ impl Session {
                 match inner.configure(&self.speech, &body) {
                     Ok(message) => {
                         inner.broadcast(&message, None);
+                        self.speech.want(&self.room.id, &inner.voice);
                         if matches!(inner.voice, Voice::Natural(_)) {
                             self.speech.prepare(inner.voice.clone(), inner.language);
                         }
@@ -956,6 +965,31 @@ mod tests {
             assert_eq!(next().0, "Satz 10. Satz 11.");
         });
         next.await.unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn two_rooms_take_turns_sentence_by_sentence() {
+        let (speech, dir, voice, told) = teller("two", 0.4);
+        let rooms = ["p2-one", "p2-two"].map(|id| {
+            let room = Room::open(id, speech.clone());
+            let mut inner = room.inner.lock().unwrap();
+            inner.configure(&speech, &json!({ "voice": voice })).unwrap();
+            speech.want(id, &inner.voice);
+            drop(inner);
+            speech.speaks(id);
+            room
+        });
+        ask(&rooms[0], &["A one.", "A two.", "A three."]);
+        ask(&rooms[1], &["B one.", "B two.", "B three."]);
+        let all = tokio::task::spawn_blocking(move || (0..6).map(|_| told.recv_timeout(Duration::from_secs(5)).unwrap().0).collect::<Vec<_>>());
+        let all = all.await.unwrap();
+        let place = |text: &str| all.iter().position(|one| one == text).unwrap_or_else(|| panic!("{text} alone in {all:?}"));
+        for (before, after) in [("A one.", "B two."), ("B one.", "A two."), ("A two.", "B three."), ("B two.", "A three.")] {
+            assert!(place(before) < place(after), "{all:?}");
+        }
+        speech.unwant("p2-two");
+        assert!(!speech.shared("p2-one") && speech.shared("p2-other"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
