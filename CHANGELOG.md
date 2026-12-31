@@ -2,7 +2,7 @@
 
 ### Added
 
-- Two icons in the composer. The microphone dictates: what you say is sent as before, nothing is read aloud, and the agent
+- Two icons in the composer. The microphone with lines of text dictates: what you say is sent as before, nothing is read aloud, and the agent
   answers in writing as ever. The waveform is voice mode. While one is on, an orb shows it, and the microphone mutes and
   unmutes.
 - Both are on the start page, too: your first words make the session, and it goes on there.

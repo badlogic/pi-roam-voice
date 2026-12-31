@@ -7,7 +7,7 @@ voice mode is on, the conversation's prompt asks for short spoken answers.
 
 ## For people
 
-- **Dictate:** tap the microphone beside Send, in a session or on the start page, where the first words make the session. Each pause sends what you said as your message; nothing is read
+- **Dictate:** tap the microphone with the lines of text beside Send, in a session or on the start page, where the first words make the session. Each pause sends what you said as your message; nothing is read
   aloud, and the agent answers in writing as ever. A message stops what it is doing, as in voice mode; "stop" stops it, too.
 - **Voice mode:** tap the waveform. The first time, the browser asks for the microphone. In either mode an orb shows: listening (breathing), hearing you (green), the agent working (spinning amber),
   preparing speech (faint violet), speaking (violet). It pulses with the sound. Nothing shows under the composer while
@@ -39,7 +39,7 @@ Or from a terminal on the Pi's machine:
 pi-roam plugin install https://github.com/badlogic/pi-roam-voice
 ```
 
-That's all. Tap the microphone in a session, tick what to download, and the Pi fetches it and starts listening.
+That's all. Tap the waveform or the microphone in a session, tick what to download, and the Pi fetches it and starts listening.
 
 The speech server's executable for the Pi's system (10 MB) is part of that download: a file CI built from `speech/` and
 tried on a machine of its kind. It comes from this repository at a commit written in the source (`executables.ts`), and
@@ -149,7 +149,7 @@ sed -n 's/^VOICE_TOKEN=//p' .env | curl -fsS --data-binary @- "https://<your pi>
 
 ## Turning it on
 
-Open a session, tap the microphone beside Send, and allow the microphone. Pick your voice in Your settings → Voice.
+Open a session, tap the waveform beside Send, and allow the microphone. Pick your voice in Your settings → Voice.
 
 ## Design
 

@@ -1,5 +1,5 @@
 // Voice mode and dictation in a session's composer, beside Send, for whoever may send to the conversation's agent: a
-// waveform (voice mode: talking with each other) and a microphone (dictation: each utterance is sent the same, nothing is
+// waveform (voice mode: talking with each other) and a microphone with lines of text (dictation: each utterance is sent the same, nothing is
 // read aloud, and the agent answers as ever). They show while the speech server can be used, or
 // can be set up on this machine (`voice-setup.tsx`: the first tap asks, then it downloads, then the mode starts by itself).
 // A tap turns one on (the microphone's permission, the audio unlocked in that tap). On, both look the same: an orb showing
@@ -51,7 +51,7 @@ import {
 	VoiceService,
 	type Voices,
 } from "./contract.ts";
-import { MicIcon, MicOffIcon, WaveIcon } from "./icons.tsx";
+import { DictateIcon, MicIcon, MicOffIcon, WaveIcon } from "./icons.tsx";
 import { KeptVoices } from "./kept.ts";
 import { messages } from "./messages.ts";
 import { sendLog } from "./page-fetch.ts";
@@ -326,7 +326,7 @@ function VoiceControl({
 	const state = engine.waiting > 0 ? t("waiting", engine.waiting) : t(phaseKey(phase));
 	const error = engine.error;
 	const title = error === undefined ? state : `${state}: ${error}`;
-	/** The microphone (dictation) or the waveform (voice mode); while it runs, the orb. */
+	/** Dictation's icon or the waveform (voice mode); while it runs, the orb. */
 	const button = (speaks: boolean) => {
 		// The one that runs, or was tapped last: the setup and an error show on it.
 		const chosen = engine.speaks === speaks;
@@ -367,7 +367,7 @@ function VoiceControl({
 					) : speaks ? (
 						<WaveIcon />
 					) : (
-						<MicIcon />
+						<DictateIcon />
 					)}
 					{going ? (
 						<span
