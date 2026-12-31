@@ -1,7 +1,9 @@
 //! Ends an utterance before its whole pause has passed, when the speaker sounds finished, and lets it last longer when
 //! not: the engine's `Ends`, asked from the pause's first 0.2 s on, again and again while it lasts. Off unless somebody
-//! asks for it (`VOICE_TURN_END`, or `turn` in a client's `vad`). What it does not decide, the pause does: that is then
-//! the longest wait.
+//! asks for it (`VOICE_TURN_END`, or `turn` in a client's `vad`). The segmenter's pause is then the longest wait.
+//!
+//! **Without an answer the fixed pause decides**, as if this were off: while the model is downloaded or loaded, when it
+//! fails, and where it is too slow to answer in time. The first answer in a pause puts it in charge.
 //!
 //! It never waits for the model: the question goes to a thread of its own, and an answer that comes after the speaker
 //! went on is dropped. The text is there by then: it was decoded when the pause began.
@@ -39,6 +41,12 @@ struct Hearing {
 pub struct Endings {
     speech: Arc<Speech>,
     on: bool,
+    /// The pause that ends an utterance while the model does not answer.
+    fixed: f32,
+    /// It failed: it is not asked again on this connection.
+    broken: bool,
+    /// The utterance of the last answer, and the samples of it that was about.
+    answered: (u64, usize),
     hearing: Option<Hearing>,
     asked: Option<JoinHandle<Option<(Hearing, f32)>>>,
     /// Samples of the utterance at the last question.
@@ -46,22 +54,50 @@ pub struct Endings {
 }
 
 impl Endings {
-    pub fn new(speech: Arc<Speech>, on: Option<bool>) -> Self {
-        let mut endings = Endings { speech, on: false, hearing: None, asked: None, last: 0 };
-        endings.set(on.unwrap_or(endings.speech.turn_end));
+    pub fn new(speech: Arc<Speech>, asked: Asked) -> Self {
+        let mut endings = Endings {
+            fixed: speech.pause(), speech, on: false, broken: false, answered: (0, 0), hearing: None, asked: None, last: 0,
+        };
+        endings.set(Asked { turn: asked.turn.or(Some(endings.speech.turn_end)), ..asked });
         endings
     }
 
-    pub fn set(&mut self, on: bool) {
-        self.on = on;
-        if on {
-            self.speech.want_ends();
+    /// What is left out stays as it is.
+    pub fn set(&mut self, asked: Asked) {
+        self.fixed = asked.fixed.unwrap_or(self.fixed);
+        if let Some(on) = asked.turn {
+            self.on = on;
+            if on {
+                self.speech.want_ends();
+            }
         }
     }
 
-    /// After the segmenter took audio: asks when it is time to.
-    pub fn listen(&mut self, segmenter: &Segmenter) {
-        if !self.on || self.asked.is_some() || !self.speech.ends.ready() || segmenter.silent().is_none() {
+    /// `Segmenter::stalled`: no audio comes, so there is nothing to ask about, and the fixed pause counts.
+    pub fn stalled(&self, segmenter: &Segmenter, idle: f32) -> bool {
+        let earlier = if self.on { (segmenter.silence() - self.fixed).max(0.0) } else { 0.0 };
+        segmenter.stalled(idle + earlier)
+    }
+
+    /// Whether the model has answered in this pause of `silent` seconds.
+    fn heard_from(&self, segmenter: &Segmenter, silent: f32) -> bool {
+        let (utterance, samples) = self.answered;
+        utterance == segmenter.utterances && since(segmenter, samples).is_some_and(|since| since < silent)
+    }
+
+    /// After the segmenter took audio: asks when it is time to, and ends the utterance after the fixed pause when no
+    /// answer came.
+    pub fn listen(&mut self, segmenter: &mut Segmenter) -> Option<Event> {
+        let silent = segmenter.silent().filter(|_| self.on)?;
+        if segmenter.lasted(self.fixed) && !self.heard_from(segmenter, silent) {
+            return segmenter.finish();
+        }
+        self.ask(segmenter);
+        None
+    }
+
+    fn ask(&mut self, segmenter: &Segmenter) {
+        if self.asked.is_some() || self.broken || !self.speech.ends.ready() {
             return;
         }
         let Some(audio) = segmenter.partial() else { return };
@@ -93,15 +129,28 @@ impl Endings {
         match answer {
             Some((hearing, sure)) => {
                 let answer = Answer { utterance: hearing.utterance, samples: hearing.samples.len(), sure };
+                self.answered = (answer.utterance, answer.samples);
                 self.hearing = Some(hearing);
                 answer
             }
             None => {
-                self.on = false; // it would fail again
+                self.broken = true;
                 Answer { utterance: 0, samples: 0, sure: 0.0 }
             }
         }
     }
+}
+
+/// What a client asks for: `turn`, and the pause that counts while the model does not answer.
+#[derive(Clone, Copy, Default)]
+pub struct Asked {
+    pub turn: Option<bool>,
+    pub fixed: Option<f32>,
+}
+
+/// Seconds of the utterance in progress after its first `samples`.
+fn since(segmenter: &Segmenter, samples: usize) -> Option<f32> {
+    Some(segmenter.partial()?.len().checked_sub(samples)? as f32 / RATE as f32)
 }
 
 /// How sure the model is that the speaker had finished `samples` into the utterance.
@@ -115,7 +164,7 @@ impl Answer {
     /// Ends the utterance when that is enough and nobody has spoken since the question.
     pub fn finish(&self, segmenter: &mut Segmenter) -> Option<Event> {
         let silent = segmenter.silent()?;
-        let since = (segmenter.partial()?.len().checked_sub(self.samples)?) as f32 / RATE as f32;
+        let since = since(segmenter, self.samples)?;
         // A pause shorter than what passed since is another one.
         (segmenter.utterances == self.utterance && since < silent && enough(segmenter.spoken(), silent - since, self.sure)).then(|| segmenter.finish())?
     }
@@ -157,16 +206,21 @@ mod tests {
 
     /// Speech for `spoken` windows of 32 ms, then `silent` ones, over and over; the events, and when each came (windows).
     async fn run(speech: Arc<Speech>, on: bool, pattern: &[(usize, usize)]) -> Vec<(usize, Event)> {
+        let mut endings = Endings::new(speech, Asked { turn: Some(on), fixed: None });
+        talk(&mut endings, pattern, true).await
+    }
+
+    /// `run` on a connection there is already; without `wait` no answer ever comes in time.
+    async fn talk(endings: &mut Endings, pattern: &[(usize, usize)], wait: bool) -> Vec<(usize, Event)> {
         let mut segmenter = Segmenter::new(Settings { silence: 2.0, ..Default::default() });
         let probabilities: Vec<f32> = pattern.iter().flat_map(|(spoken, silent)| [vec![0.9; *spoken], vec![0.0; *silent]].concat()).collect();
         segmenter.follow(probabilities.clone().into_iter());
-        let mut endings = Endings::new(speech, Some(on));
         let mut events = vec![];
         for window in 0..probabilities.len() {
             let sound: Vec<f32> = (0..512).map(|n| (window * 512 + n) as f32 * 1e-6).collect();
             events.extend(segmenter.accept(&sound).into_iter().map(|event| (window, event)));
-            endings.listen(&segmenter);
-            if endings.asked.is_some() {
+            events.extend(endings.listen(&mut segmenter).map(|event| (window, event)));
+            if wait && endings.asked.is_some() {
                 events.extend(endings.answer().await.finish(&mut segmenter).map(|event| (window, event)));
             }
         }
@@ -216,6 +270,76 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert!((110 + 6..110 + 14).contains(&found[0].0), "{}", found[0].0);
         assert!(found[0].1.len() > 105 * 512, "both parts in one: {}", found[0].1.len());
+    }
+
+    /// Windows from the last word to the end of the only utterance: 30 of speech, then silence.
+    async fn wait_for(endings: &mut Endings, wait: bool) -> usize {
+        endings.hearing = None; // another segmenter counts from 1 again
+        endings.answered = (0, 0);
+        let events = talk(endings, &[(30, 100)], wait).await;
+        let found = ends(&events);
+        assert_eq!(found.len(), 1);
+        let ahead = events.iter().find_map(|(_, event)| if let Event::Pause(samples) = event { Some(samples) } else { None });
+        assert_eq!(ahead, Some(found[0].1), "the text decoded ahead still fits");
+        found[0].0 - 29
+    }
+
+    /// 0.8 s and the quarter more; 2 s and that.
+    const FIXED: std::ops::Range<usize> = 33..36;
+    const LONGEST: std::ops::Range<usize> = 70..74;
+
+    #[tokio::test]
+    async fn the_fixed_pause_decides_until_the_model_is_there() {
+        let dir = std::env::temp_dir().join(format!("pi-speech-endings-late-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let body = b"model".to_vec();
+        let (url, _) = crate::models::tests::serve(body.clone(), usize::MAX);
+        let there = Arc::new(Models::of(dir.join("ends"), vec![crate::models::tests::file(url, &body, None)], &[]));
+        let none = Arc::new(Models::of(dir.join("none"), vec![crate::models::tests::file("http://127.0.0.1:9/model".into(), &body, None)], &[]));
+        let speech = Speech::new(none.clone(), none.clone(), there.clone(), Naturals::new(none, dir.join("voices")));
+        speech.hears_ends_with(Arc::new(Script(Mutex::new((vec![], vec![])))));
+        let mut endings = Endings::new(speech.clone(), Asked { turn: Some(false), fixed: None });
+        endings.on = true; // without its download
+        assert!(FIXED.contains(&wait_for(&mut endings, true).await), "missing: the usual pause");
+        endings.set(Asked { turn: None, fixed: Some(1.2) });
+        assert!((45..48).contains(&wait_for(&mut endings, true).await), "missing: the person's own");
+        endings.set(Asked { turn: Some(true), fixed: Some(0.8) });
+        while !there.ready() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        // On the same connection, nobody touched anything: it says "goes on", so the longest wait counts.
+        assert!(LONGEST.contains(&wait_for(&mut endings, true).await), "there: it decides");
+        assert!(FIXED.contains(&wait_for(&mut endings, false).await), "too slow to answer: the usual pause");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_fixed_pause_decides_when_the_model_fails() {
+        let (speech, _) = speech("fails", vec![]);
+        speech.forget_ends(); // it loads the file, which is none of a model
+        let mut endings = Endings::new(speech, Asked { turn: Some(true), fixed: None });
+        assert!(FIXED.contains(&wait_for(&mut endings, true).await));
+        assert!(endings.broken && FIXED.contains(&wait_for(&mut endings, true).await), "and it is not asked again");
+    }
+
+    #[tokio::test]
+    async fn a_stall_counts_by_the_fixed_pause() {
+        let (speech, _) = speech("stall", vec![]);
+        let mut segmenter = Segmenter::new(Settings { silence: 2.0, ..Default::default() });
+        segmenter.follow(vec![0.9; 30].into_iter());
+        segmenter.accept(&vec![0.1; 30 * 512]);
+        let mut endings = Endings::new(speech, Asked { turn: Some(true), fixed: None });
+        assert!(!endings.stalled(&segmenter, 1.0) && endings.stalled(&segmenter, 1.2));
+        endings.set(Asked { turn: Some(false), fixed: None });
+        assert!(!endings.stalled(&segmenter, 1.2) && endings.stalled(&segmenter, 2.4));
+    }
+
+    #[test]
+    fn says_what_is_wrong_with_a_pause() {
+        let parse = |body: serde_json::Value| crate::listen::parse_turn(&body);
+        assert_eq!(parse(serde_json::json!({ "turn": true, "fixed": 9 })).err(), Some("fixed must be 0.3-2.0 s".into()));
+        assert!(parse(serde_json::json!({})).is_ok_and(|asked| asked.turn.is_none() && asked.fixed.is_none()));
+        assert!(parse(serde_json::json!({ "turn": false, "fixed": 1.2 })).is_ok_and(|asked| asked.turn == Some(false) && asked.fixed == Some(1.2)));
     }
 
     #[tokio::test]

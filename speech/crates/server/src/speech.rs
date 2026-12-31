@@ -438,6 +438,11 @@ impl Speech {
     }
 
     #[cfg(test)]
+    pub fn forget_ends(&self) {
+        self.hears_ends.clear();
+    }
+
+    #[cfg(test)]
     pub fn hears_ends_with(&self, ends: Arc<dyn Ends>) {
         *self.hears_ends.0.lock().unwrap() = Some(ends);
     }
@@ -521,6 +526,11 @@ impl Speech {
                 .await;
             }
         }
+    }
+
+    /// The pause that ends an utterance when nobody asks for another.
+    pub fn pause(&self) -> f32 {
+        self.vad.silence
     }
 
     pub fn segmenter(&self, silence: Option<f32>) -> Segmenter {

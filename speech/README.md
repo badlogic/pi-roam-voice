@@ -47,7 +47,9 @@ Then, in the Pi: Global's Settings → Speech service → On another machine, wi
 - **It can hear that you have finished** (off unless asked for: `turn` below, or `VOICE_TURN_END=1`). From 0.2 s of silence on, a
   small model (DuplexTurn Nano, 21 MB) says every 0.1 s how much what was said sounds finished. Sure: the text goes out at
   once. Unsure: after about a second, as without it. Clearly in the middle of something: only after the whole pause
-  asked for, which is then the longest wait; 2 s suit it. Nothing is computed while somebody speaks.
+  asked for, which is then the longest wait; 2 s suit it. Nothing is computed while somebody speaks. The model comes with
+  the recognizer; where that was there before, it is fetched when the server starts. As long as it does not answer (it is
+  missing, loading, broken or too slow), the fixed pause decides, 0.8 s or what `fixed` says; then it takes over by itself.
 - **No cold start from swap.** Idle for 10 minutes (`VOICE_IDLE_S`) it frees the models, so nothing of them can be
   swapped out. A connection loads them again before anybody has spoken, and while someone is connected a tiny run every
   two minutes keeps them in memory.
@@ -129,8 +131,8 @@ Every request needs `Authorization: Bearer $VOICE_TOKEN`, but `GET /health`.
 | `POST /transcribe` | a WAV file of 5 to 30 s to `{"text"}` |
 | `POST /speak` | `{"text", "voice"?, "engine"?, "speed"?, "language"?}` to `audio/wav`, mono, 44.1 kHz (`qwen`: 24 kHz); `speed` 0.5 to 2 (1.05); at most 2000 characters |
 | `WS /speak/stream` | the same requests in order, streamed while they are made; can be cancelled |
-| `WS /listen[?silence=][&turn=1]` | 16 kHz mono PCM16 in; `speech_start`, `speech_end`, `final` out |
-| `WS /room[?silence=][&turn=1]` | a voice room: one owner whose speech everyone hears, microphones relayed, interim texts |
+| `WS /listen[?silence=][&turn=1][&fixed=]` | 16 kHz mono PCM16 in; `speech_start`, `speech_end`, `final` out |
+| `WS /room[?silence=][&turn=1][&fixed=]` | a voice room: one owner whose speech everyone hears, microphones relayed, interim texts |
 | `GET /models` | `{"state": "missing" \| "downloading" \| "ready" \| "failed", "done", "total", "error", "parts"}`, bytes; `parts`: the same for `parakeet`, `supertonic` and `qwen`, the first two of which are the whole. Qwen's `state` is also `checking` (tried out), `slow` or `unsupported`, its `speed` `{"factor", "first"}`: seconds of computing for a second of speech, and to the first sound |
 | `POST /models/download` | `{"parts"}?` (`parakeet` and `supertonic` without): starts their download (`202`, then as `GET /models`) |
 | `DELETE /models/supertonic`, `DELETE /models/qwen` | deletes one; the voices made stay |
@@ -145,7 +147,7 @@ PCM16LE), then `done {id, cancelled, firstChunkMs, ms, audioMs}` or `error {id?,
 
 **`/listen`.** Client: binary microphone frames; `{"type": "reset"}`; `{"type": "vad", "silence"}`: the pause that ends an
 utterance, 0.3 to 2 s, from the next one on; with `turn: true` it is the longest wait, and an utterance ends when it sounds
-finished (at once; `false` turns that off, left out: as it was). Server: `ready {sampleRate, silence}`, `speech_start`, `speech_end`,
+finished (at once; `false` turns that off), or after `fixed` (0.3 to 2 s; `VOICE_VAD_SILENCE` until said) while the model does not answer. What is left out stays as it was. Server: `ready {sampleRate, silence}`, `speech_start`, `speech_end`,
 `final {text, ms}`, `vad {silence}`, `error`. An utterance keeps 750 ms before the detected speech, and ends by itself
 when no audio came for the pause and 0.3 s more.
 

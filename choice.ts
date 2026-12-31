@@ -1,7 +1,8 @@
 // What speaks for whom: the model and the voice are the Pi's, chosen by who manages it; the language and the speed are the
 // person's. What of it the speech server doesn't have falls back to what it has.
 
-import { type Model, QWEN, type Speaker, type Speaking, type VoiceChoice, type Voices } from "./contract.ts";
+import { type Ends, type Model, QWEN, type Speaker, type Speaking, type VoiceChoice, type Voices } from "./contract.ts";
+import type { UtteranceEnd } from "./voice/protocol.ts";
 
 /** The speed a person who chose none hears (Supertonic's default). */
 export const DEFAULT_SPEED = 1.05;
@@ -14,6 +15,10 @@ export const PAUSES = [0.5, 0.6, 0.7, 0.8, 1, 1.2, 1.5, 2] as const;
 
 /** The longest pauses offered where the Pi hears when somebody has finished (seconds). */
 export const LONGEST = [1, 1.2, 1.5, 2] as const;
+
+/** What ends an utterance (the room's `vad`): a person's pause, or that it sounds finished and their longest one. */
+export const endOf = (ends: Ends, pause: number, longest: number): UtteranceEnd =>
+	ends === "smart" ? { silence: longest, turn: true, fixed: pause } : { silence: pause, turn: false };
 
 /** What the room and the sample route are given. */
 export type ResolvedVoice = { voice: string; speed: number; language?: string };

@@ -5,6 +5,9 @@
 - **A place's own Speech service**: a project, a session or a game lab can speak with a model and a voice of its own. In the
   place's Settings → Speech service, tap **Override here**. Until you choose, it speaks as Global does. Downloads and where the
   speech server runs stay in Global.
+- **End of speech**, in Global's Settings → Speech service: **Fixed pause**, as before, or **Smart**: what you say is sent when
+  you sound finished, not while you only think. A small model (21 MB) hears that; it comes with speech recognition, by itself
+  where that is there already. Your settings → Voice keep a pause for each.
 - **Speech for other plugins**: their server code finds the Speech service of a place and opens voice rooms with it.
 
 ### Changed

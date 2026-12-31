@@ -1,11 +1,16 @@
 // The voice room's wire, as the page speaks it: p2's voice plugin's protocol (apps/p2/plugins/voice/protocol.ts),
 // the parts the browser uses. The room is the speech service's (pi-speech's `/room`), bridged by the lab's server.
 
+/**
+ * What ends an utterance (`vad`): `silence` seconds; with `turn`, that it sounds finished, `silence` at most, and `fixed`
+ * seconds while the model for that doesn't answer.
+ */
+export type UtteranceEnd = { readonly silence: number; readonly turn: boolean; readonly fixed?: number };
+
 /** What the page sends the room as text (p2's voice protocol; the lab's bridge drops anything else). */
 export type RoomCommand =
 	| { type: "reset" }
-	/** What ends an utterance: `silence` seconds; with `turn`, that it sounds finished, `longest` at most. */
-	| { type: "vad"; silence: number; turn: boolean; longest: number }
+	| ({ type: "vad" } & UtteranceEnd)
 	| { type: "config"; voice?: string; speed?: number; language?: string }
 	| { type: "speak"; id: string; text: string }
 	| { type: "cancel"; id?: string };
@@ -36,7 +41,7 @@ export type RoomEvent =
 	| { type: "config"; voice: string; speed: number | null; language?: string }
 	| { type: "speak_ack"; id: string; duplicate: boolean }
 	/** This connection's pause was set (from its next utterance on). */
-	| { type: "vad"; silence: number; turn?: boolean }
+	| { type: "vad"; silence: number }
 	| { type: "tts_start"; id: string; voice: string; sampleRate: number; language?: string }
 	| { type: "tts_done"; id: string; cancelled: boolean }
 	| { type: "tts_error"; id: string; code: string; message: string }

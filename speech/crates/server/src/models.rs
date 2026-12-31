@@ -320,13 +320,13 @@ fn checksum(path: &Path) -> Result<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use std::io::{BufRead, BufReader};
     use std::net::TcpListener;
 
     /// Serves `body`, cutting every connection after `cut` bytes of it; says the ranges asked for.
-    fn serve(body: Vec<u8>, cut: usize) -> (String, Arc<Mutex<Vec<String>>>) {
+    pub fn serve(body: Vec<u8>, cut: usize) -> (String, Arc<Mutex<Vec<String>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/model", listener.local_addr().unwrap());
         let asked = Arc::new(Mutex::new(vec![]));
@@ -361,7 +361,7 @@ mod tests {
         dir
     }
 
-    fn file(url: String, body: &[u8], sha256: Option<String>) -> &'static ModelFile {
+    pub fn file(url: String, body: &[u8], sha256: Option<String>) -> &'static ModelFile {
         let sum = Sha256::digest(body).iter().map(|byte| format!("{byte:02x}")).collect();
         Box::leak(Box::new(ModelFile { path: "a/model.bin", url: url.leak(), size: body.len() as u64, sha256: sha256.unwrap_or(sum).leak() }))
     }

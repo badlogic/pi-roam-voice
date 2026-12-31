@@ -187,6 +187,11 @@ impl Segmenter {
         self.vad.pause().filter(|_| self.paused).map(|(silent, _)| silent as f32 / RATE as f32)
     }
 
+    /// Whether the utterance in progress has been silent for a pause of `seconds`, as one that ends it.
+    pub fn lasted(&self, seconds: f32) -> bool {
+        self.silent().is_some_and(|silent| silent >= seconds + self.settings.linger)
+    }
+
     /// Seconds from the utterance's first speech to the pause it is in, or to now.
     pub fn spoken(&self) -> f32 {
         self.since_start as f32 / RATE as f32 + self.settings.min_speech - self.silent().unwrap_or(0.0)

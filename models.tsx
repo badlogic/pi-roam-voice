@@ -30,6 +30,7 @@ import {
 } from "./contract.ts";
 import { DownloadList, LICENCES, lineOf, NAMES, useEnd } from "./downloads.tsx";
 import { PlayIcon } from "./icons.tsx";
+import { ENDS_MODEL } from "./licences.ts";
 import { messages } from "./messages.ts";
 import { playSample, stopSample, useSample } from "./page-fetch.ts";
 import { isBusy, presentIn } from "./parts.ts";

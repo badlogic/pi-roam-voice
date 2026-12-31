@@ -47,6 +47,7 @@ import {
 	type RoomCommand,
 	type RoomEvent,
 	type RoomMember,
+	type UtteranceEnd,
 } from "./protocol.ts";
 import { isStopCommand, SpeechChunker } from "./speech-text.ts";
 import { PendingTranscripts, voiceMessage } from "./transcripts.ts";
@@ -289,7 +290,7 @@ export class VoiceEngine {
 	/** The microphone is muted (each start begins unmuted). */
 	#muted = false;
 	/** What ends this person's utterances, sent to the room. */
-	#ends: { readonly silence: number; readonly turn: boolean; readonly longest: number } | undefined;
+	#ends: UtteranceEnd | undefined;
 	readonly #playback = new SpeechPlayback({
 		log: (message) => this.#log(message),
 		setMicInputBlockedUntil: (time) => {
@@ -373,11 +374,8 @@ export class VoiceEngine {
 		return [...this.#talking].map((id) => this.#members.get(id)?.name ?? id);
 	}
 
-	/**
-	 * What ends an utterance: this person's "Pause before sending" (`silence`, seconds); with `turn`, that it sounds
-	 * finished, after `longest` at most. The room is told: from the next utterance on.
-	 */
-	setEnds(ends: { readonly silence: number; readonly turn: boolean; readonly longest: number }): void {
+	/** What ends this person's utterances: the room is told, for the next one on. */
+	setEnds(ends: UtteranceEnd): void {
 		this.#ends = ends;
 		this.#sendEnds();
 	}
@@ -785,7 +783,7 @@ export class VoiceEngine {
 		} else if (event.type === "config") this.#log(`room voice ${event.voice} ${event.speed}`);
 		else if (event.type === "vad")
 			this.#log(
-				`${event.turn ? "sent when it sounds finished, at most after" : "pause before sending:"} ${event.silence} s`,
+				`${this.#ends?.turn ? "sent when it sounds finished, at most after" : "pause before sending:"} ${event.silence} s`,
 			);
 		else if (event.type === "speak_ack") {
 			if (event.duplicate) this.#log(`sentence ${event.id}: already said (another tab)`);

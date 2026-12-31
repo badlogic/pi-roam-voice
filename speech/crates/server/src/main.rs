@@ -112,6 +112,9 @@ fn serve(models: Arc<models::Models>, download: bool, parent: bool) -> Result<()
         if download {
             parakeet.download();
             supertonic.download();
+        }
+        // Comes with the recognizer; where that was there before, now.
+        if download || parakeet.ready() {
             ends.download();
         }
         let naturals = Arc::new(models::Models::alone(models.dir.join("qwen3-tts"), natural::files()));

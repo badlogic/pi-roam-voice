@@ -6,7 +6,7 @@
 //! Where more waits than one go takes, several are made together, which is less work: each still starts and ends by itself.
 
 use crate::api::{parse_speed, refuse, resolve, resolve_language, valid_id, App};
-use crate::listen::{asked_silence, asked_turn, parse_silence, rounded, samples, Finals};
+use crate::listen::{asked_silence, asked_turn, parse_silence, parse_turn, rounded, samples, Finals};
 use crate::segmenter::{Event, Segmenter, RATE};
 use crate::socket::{self, Bounds, Out};
 use crate::natural::{recorded_in, PIECE_CHARS, PIECE_SENTENCES, TOGETHER};
@@ -572,7 +572,10 @@ pub async fn handle(State(app): State<Arc<App>>, Query(query): Query<HashMap<Str
         Ok(silence) => silence,
         Err(refusal) => return refusal,
     };
-    let turn = asked_turn(&query);
+    let turn = match asked_turn(&query) {
+        Ok(turn) => turn,
+        Err(refusal) => return refusal,
+    };
     if !app.speech.models.ready() {
         return refuse(StatusCode::SERVICE_UNAVAILABLE, "not_ready", NOT_READY);
     }
@@ -687,12 +690,10 @@ impl Session {
                     }
                 }
             }
-            "vad" => match parse_silence(body.get("silence")) {
-                Ok(silence) => {
+            "vad" => match parse_silence(body.get("silence")).and_then(|silence| Ok((silence, parse_turn(&body)?))) {
+                Ok((silence, turn)) => {
                     self.silence = Some(silence);
-                    if let Some(turn) = body.get("turn").and_then(Value::as_bool) {
-                        self.endings.set(turn);
-                    }
+                    self.endings.set(turn);
                     if let Some(mic) = &mut self.mic {
                         mic.segmenter.set_silence(silence);
                     }
@@ -758,8 +759,8 @@ impl Session {
         }
         let Some(mic) = &mut self.mic else { return };
         mic.last = Instant::now();
-        let events = mic.segmenter.accept(&samples(data));
-        self.endings.listen(&mic.segmenter);
+        let mut events = mic.segmenter.accept(&samples(data));
+        events.extend(self.endings.listen(&mut mic.segmenter));
         self.heard(events);
         self.interim();
     }
@@ -815,7 +816,7 @@ impl Session {
     fn stall(&mut self) {
         let Some(mic) = &mut self.mic else { return };
         let idle = mic.last.elapsed().as_secs_f32();
-        if mic.segmenter.stalled(idle) {
+        if self.endings.stalled(&mic.segmenter, idle) {
             eprintln!("room {}: {}/{} audio stalled {idle:.1} s mid-utterance; ending it", self.room.id, self.connection.pid, self.connection.cid);
             let events = mic.segmenter.flush();
             self.heard(events);

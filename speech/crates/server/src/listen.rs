@@ -5,7 +5,7 @@ use crate::api::{number, refuse, App};
 use crate::segmenter::{Event, Segmenter, MAX_SILENCE, MIN_SILENCE, RATE};
 use crate::socket::{self, Bounds, Out};
 use crate::speech::{Decoder, Speech, NOT_READY};
-use crate::endings::Endings;
+use crate::endings::{Asked, Endings};
 use axum::extract::ws::{Message, WebSocketUpgrade};
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -34,9 +34,22 @@ pub fn asked_silence(query: &HashMap<String, String>) -> Result<Option<f32>, Res
         .map_err(|error| refuse(StatusCode::BAD_REQUEST, "invalid_config", &error))
 }
 
-/// `?turn=` of a request: whether utterances end when the speaker sounds finished (`endings.rs`).
-pub fn asked_turn(query: &HashMap<String, String>) -> Option<bool> {
-    query.get("turn").map(|value| value == "1")
+/// `turn` and `fixed` of a client's `vad` (`endings.rs`).
+pub fn parse_turn(body: &Value) -> Result<Asked, String> {
+    let fixed = body.get("fixed").map(|value| parse_silence(Some(value)).map_err(|error| error.replace("silence", "fixed"))).transpose()?;
+    Ok(Asked { turn: body.get("turn").and_then(Value::as_bool), fixed })
+}
+
+/// The same of a request: `?turn=1&fixed=0.8`; a refusal when it isn't one.
+pub fn asked_turn(query: &HashMap<String, String>) -> Result<Asked, Response> {
+    let mut body = json!({});
+    if let Some(turn) = query.get("turn") {
+        body["turn"] = (turn == "1").into();
+    }
+    if let Some(fixed) = query.get("fixed") {
+        body["fixed"] = fixed.clone().into();
+    }
+    parse_turn(&body).map_err(|error| refuse(StatusCode::BAD_REQUEST, "invalid_config", &error))
 }
 
 /// 16-bit little-endian PCM as samples.
@@ -83,6 +96,10 @@ pub async fn handle(State(app): State<Arc<App>>, Query(query): Query<HashMap<Str
         Ok(silence) => silence,
         Err(refusal) => return refusal,
     };
+    let turn = match asked_turn(&query) {
+        Ok(turn) => turn,
+        Err(refusal) => return refusal,
+    };
     if !app.speech.models.ready() {
         return refuse(StatusCode::SERVICE_UNAVAILABLE, "not_ready", NOT_READY);
     }
@@ -92,7 +109,7 @@ pub async fn handle(State(app): State<Arc<App>>, Query(query): Query<HashMap<Str
         let out = Out::new(Bounds::NONE);
         let mut messages = socket::run(socket, out.clone());
         let mut finals = Finals::new(app.speech.clone(), out.clone());
-        let mut endings = Endings::new(app.speech.clone(), asked_turn(&query));
+        let mut endings = Endings::new(app.speech.clone(), turn);
         out.json(json!({ "type": "ready", "sampleRate": RATE, "silence": rounded(segmenter.silence()) }));
         let mut last = Instant::now();
         let mut stall = tokio::time::interval(Duration::from_millis(200));
@@ -100,7 +117,7 @@ pub async fn handle(State(app): State<Arc<App>>, Query(query): Query<HashMap<Str
             let events = tokio::select! {
                 _ = stall.tick() => {
                     let idle = last.elapsed().as_secs_f32();
-                    if !segmenter.stalled(idle) {
+                    if !endings.stalled(&segmenter, idle) {
                         continue;
                     }
                     eprintln!("listen: audio stalled {idle:.1} s mid-utterance; ending it");
@@ -111,8 +128,8 @@ pub async fn handle(State(app): State<Arc<App>>, Query(query): Query<HashMap<Str
                     None => break,
                     Some(Message::Binary(data)) => {
                         last = Instant::now();
-                        let events = segmenter.accept(&samples(&data));
-                        endings.listen(&segmenter);
+                        let mut events = segmenter.accept(&samples(&data));
+                        events.extend(endings.listen(&mut segmenter));
                         events
                     }
                     Some(Message::Text(text)) => {
@@ -153,12 +170,10 @@ fn command(text: &str, segmenter: &mut Segmenter, finals: &mut Finals, endings: 
                 out.json(json!({ "type": "speech_end" }));
             }
         }
-        Some("vad") => match parse_silence(body.get("silence")) {
-            Ok(silence) => {
+        Some("vad") => match parse_silence(body.get("silence")).and_then(|silence| Ok((silence, parse_turn(&body)?))) {
+            Ok((silence, turn)) => {
                 segmenter.set_silence(silence);
-                if let Some(turn) = body.get("turn").and_then(Value::as_bool) {
-                    endings.set(turn);
-                }
+                endings.set(turn);
                 out.json(json!({ "type": "vad", "silence": rounded(segmenter.next_silence()) }));
             }
             Err(message) => out.json(json!({ "type": "error", "code": "invalid_config", "message": message })),

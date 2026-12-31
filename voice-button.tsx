@@ -28,7 +28,7 @@ import {
 	useRef,
 	useSyncExternalStore,
 } from "react";
-import { resolved } from "./choice.ts";
+import { endOf, resolved } from "./choice.ts";
 import {
 	LongestPreference,
 	PausePreference,
@@ -200,7 +200,7 @@ function VoiceControl({
 	const { speaking } = useSpeaking();
 	const [pause] = usePreference(PausePreference);
 	const [longest] = usePreference(LongestPreference);
-	const smart = serviceHeld?.data.ends === "smart";
+	const ends = serviceHeld?.data.ends ?? "pause";
 	const voices = serviceHeld?.data.voices ?? null;
 	const place = useMemo(() => ({ workspace }), [workspace]);
 	const speakerHold = useHeld(SpeakerAt, place, SPEAKER_READ);
@@ -209,7 +209,7 @@ function VoiceControl({
 	const key = `${session}#${conversation}`;
 
 	// What ends an utterance reaches the room (again after each welcome: the engine keeps it).
-	useEffect(() => engine.setEnds({ silence: pause, turn: smart, longest }), [engine, pause, smart, longest]);
+	useEffect(() => engine.setEnds(endOf(ends, pause, longest)), [engine, ends, pause, longest]);
 
 	// The orb follows the sound frame by frame, outside React.
 	const orb = useRef<HTMLSpanElement>(null);
