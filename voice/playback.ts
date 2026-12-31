@@ -132,6 +132,12 @@ export class SpeechPlayback {
 		return this.#activePcmStream !== undefined;
 	}
 
+	/** Milliseconds until what comes next would sound: what is scheduled and what is held back. */
+	get leftMs(): number {
+		const stream = this.#activePcmStream;
+		return stream === undefined ? 0 : (this.#left(stream) + stream.reserve.held) * 1000;
+	}
+
 	#startFaceAmpLoop(analyser: AnalyserNode): () => void {
 		const data = new Uint8Array(analyser.fftSize);
 		let smoothed = 0;

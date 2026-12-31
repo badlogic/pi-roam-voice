@@ -242,6 +242,7 @@ export class VoiceEngine {
 				chatMode: chat?.chatMode ?? false,
 				agentName: chat?.agentName,
 				said: () => this.#recentAnswers(),
+				sounded: () => this.#sounded,
 			};
 		},
 		cutSpeech: () => this.#muteCurrent("barge-in", true),
@@ -260,6 +261,8 @@ export class VoiceEngine {
 	#spokeAt = 0;
 	/** The sentences asked of the room lately, with when (the echo check's words). */
 	readonly #spoken: { text: string; at: number }[] = [];
+	/** The sentences played lately, and when: from their first audio on (`isShortEcho`). */
+	readonly #sounded: { id: string; text: string; from: number; to: number | undefined }[] = [];
 	/** pibot's `ignoreMicUntil`. */
 	#ignoreMicUntil = 0;
 	#busy = false;
@@ -754,8 +757,19 @@ export class VoiceEngine {
 		const audio = parseRoomFrame(frame);
 		if (!audio) return;
 		if (audio.kind === HUMAN_AUDIO) this.#playback.pushHumanAudio(audio.id, audio.pcm, HUMAN_RATE);
-		else if (audio.kind === AGENT_AUDIO && this.#outstanding.has(audio.id) && !this.#isSilenced(audio.id))
+		else if (audio.kind === AGENT_AUDIO && this.#outstanding.has(audio.id) && !this.#isSilenced(audio.id)) {
+			this.#sounds(audio.id);
 			this.#playback.pushPcmAudio(audio.pcm, this.#rates.get(audio.id));
+		}
+	}
+
+	/** The first audio of a sentence arrived: notes when it will sound. */
+	#sounds(id: string): void {
+		if (this.#sounded.some((one) => one.id === id)) return;
+		const text = this.#sentences.get(id);
+		if (text === undefined) return;
+		this.#sounded.push({ id, text, from: Date.now() + this.#playback.leftMs, to: undefined });
+		if (this.#sounded.length > SPOKEN_KEPT) this.#sounded.shift();
 	}
 
 	/** The answer an utterance ID belongs to (`<answer>-<index>`), if it is one of ours. */
@@ -1081,6 +1095,8 @@ export class VoiceEngine {
 
 	#onSpeechEnd(id: string, result: "done" | "cancelled" | "failed"): void {
 		clearTimeout(this.#outstanding.get(id));
+		const sounded = this.#sounded.find((one) => one.id === id);
+		if (sounded) sounded.to = Date.now() + this.#playback.leftMs;
 		if (!this.#outstanding.delete(id)) return;
 		this.#rates.delete(id);
 		this.#sentences.delete(id);
