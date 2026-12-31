@@ -69,7 +69,7 @@ mod tests {
         );
         let mut engine = Engine::load(Path::new("run/pb/model"), None).unwrap();
         let data = std::fs::read("run/ref10.json").unwrap();
-        let texts: Value = serde_json::from_slice(&std::fs::read("golden.json").unwrap()).unwrap();
+        let texts: Value = serde_json::from_str(include_str!("../../golden.json")).unwrap();
         let mut render = |rounded: bool| {
             if rounded {
                 engine

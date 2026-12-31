@@ -406,14 +406,7 @@ impl Block {
             snake: Snake::load(w, &format!("{key}.0")),
             up: Up::load(p, w, &format!("{key}.1"), [8, 5, 4, 3][i], prec),
             res: std::array::from_fn(|j| {
-                let mut r = Res::load(p, w, &format!("{key}.{}", j + 2), [1, 3, 9][j], prec);
-                // The first two 96×96 pointwise convolutions in the final
-                // upsampler set much of the quantization floor in pauses.
-                // Keep their inputs in float, reusing the original Q8 pack.
-                if prec == Prec::Q8 && i == 3 && j < 2 {
-                    r.g.mat = r.g.mat.expand_q8(p);
-                }
-                r
+                Res::load(p, w, &format!("{key}.{}", j + 2), [1, 3, 9][j], prec)
             }),
         }
     }
