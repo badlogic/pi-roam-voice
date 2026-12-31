@@ -64,6 +64,18 @@ struct Snapshot {
     audio: Vec<f32>,
 }
 
+/// How an utterance sounded: seconds from its first speech to its last, of silence after it, and how sure the detector was
+/// on average that there was speech in it (0 to 1): throat noises make it less sure than words.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Shape {
+    pub spoken: f32,
+    pub silent: f32,
+    pub voice: f32,
+}
+
+/// Windows before the one in which speech was detected that count for `Shape::voice`.
+const RISING: usize = 4;
+
 /// The utterance in progress.
 struct Current {
     /// Index of `audio`'s first sample.
@@ -97,6 +109,10 @@ pub struct Segmenter {
     current: Option<Current>,
     /// Samples fed since speech was detected.
     pub since_start: usize,
+    /// The detector's probabilities: the last few before an utterance, then all of it.
+    voiced: Vec<f32>,
+    /// The shape of the utterance that ended last.
+    pub shape: Shape,
 }
 
 impl Segmenter {
@@ -120,6 +136,8 @@ impl Segmenter {
             previous_end: 0,
             current: None,
             since_start: 0,
+            voiced: vec![],
+            shape: Shape::default(),
         }
     }
 
@@ -156,6 +174,7 @@ impl Segmenter {
         self.previous_end = 0;
         self.current = None;
         self.since_start = 0;
+        self.voiced.clear();
     }
 
     /// The utterance so far, from as early as it may start; `None` outside one.
@@ -192,14 +211,22 @@ impl Segmenter {
         self.silent().is_some_and(|silent| silent >= seconds + self.settings.linger)
     }
 
-    /// Seconds from the utterance's first speech to the pause it is in, or to now.
-    pub fn spoken(&self) -> f32 {
-        self.since_start as f32 / RATE as f32 + self.settings.min_speech - self.silent().unwrap_or(0.0)
+    /// The shape of the utterance in progress.
+    pub fn sounds(&self) -> Shape {
+        let silent = self.vad.pause().map_or(0, |(silent, _)| silent);
+        let voiced = &self.voiced[..self.voiced.len().saturating_sub(silent / WINDOW)];
+        Shape {
+            spoken: (self.since_start as f32 - silent as f32) / RATE as f32 + self.settings.min_speech,
+            silent: silent as f32 / RATE as f32,
+            voice: voiced.iter().sum::<f32>() / voiced.len().max(1) as f32,
+        }
     }
 
     /// Ends the utterance in the middle of its pause, with what `Event::Pause` said of it.
     pub fn finish(&mut self) -> Option<Event> {
+        let shape = self.sounds();
         let (start, audio) = self.vad.end()?;
+        self.shape = shape;
         Some(self.ended(start, audio))
     }
 
@@ -220,7 +247,12 @@ impl Segmenter {
         if !self.speaking {
             self.apply_silence();
         }
+        let shape = self.sounds();
         let ended = self.vad.accept(window);
+        if !self.speaking && self.voiced.len() > RISING {
+            self.voiced.remove(0);
+        }
+        self.voiced.push(self.vad.last);
         self.fed += WINDOW;
         self.history.extend_from_slice(window);
         if self.history.len() > self.keep {
@@ -237,6 +269,7 @@ impl Segmenter {
             events.push(Event::Start);
         }
         if let Some((start, audio)) = ended {
+            self.shape = Shape { silent: shape.silent + WINDOW as f32 / RATE as f32, ..shape };
             let event = self.ended(start, audio);
             events.push(event);
         }
@@ -259,6 +292,7 @@ impl Segmenter {
         self.speaking = false;
         self.paused = false;
         self.current = None;
+        self.voiced.clear();
         let end = start + audio.len();
         let whole = self.extend(start, audio);
         self.previous_end = end;

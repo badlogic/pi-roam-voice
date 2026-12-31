@@ -760,14 +760,14 @@ impl Session {
         let Some(mic) = &mut self.mic else { return };
         mic.last = Instant::now();
         let mut events = mic.segmenter.accept(&samples(data));
-        events.extend(self.endings.listen(&mut mic.segmenter));
+        events.extend(self.endings.listen(&mut mic.segmenter, self.finals.said()));
         self.heard(events);
         self.interim();
     }
 
     /// The model says how sure it is that the speaker has finished.
     fn answered(&mut self, answer: Answer) {
-        let event = self.mic.as_mut().and_then(|mic| answer.finish(&mut mic.segmenter));
+        let event = self.mic.as_mut().and_then(|mic| self.endings.answered(answer, &mut mic.segmenter, self.finals.said()));
         self.heard(event.into_iter().collect());
     }
 
@@ -841,7 +841,9 @@ impl Session {
                         mic.utterance.store(0, Ordering::SeqCst);
                     }
                     self.ended();
-                    self.finals.end(samples);
+                    if let Some(mic) = &self.mic {
+                        self.finals.end(samples, self.endings.why(&mic.segmenter));
+                    }
                 }
             }
         }
@@ -873,10 +875,11 @@ impl Session {
         mic.interim = heard;
         mic.busy.store(true, Ordering::SeqCst);
         let (busy, current, mine) = (mic.busy.clone(), mic.utterance.clone(), mic.segmenter.utterances);
-        let (speech, out) = (self.speech.clone(), self.connection.out.clone());
+        let (speech, out, voice) = (self.speech.clone(), self.connection.out.clone(), mic.segmenter.sounds().voice);
         tokio::spawn(async move {
             let started = Instant::now();
-            let text = speech.interim(audio).await;
+            // A cough interrupts nobody.
+            let text = speech.interim(audio).await.map(|said| if speech.noise(&said, voice) { String::new() } else { said.text });
             busy.store(false, Ordering::SeqCst);
             match text {
                 Ok(text) if !text.is_empty() && current.load(Ordering::SeqCst) == mine => {

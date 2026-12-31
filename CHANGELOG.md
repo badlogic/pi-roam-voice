@@ -1,3 +1,16 @@
+## [Unreleased]
+
+### Fixed
+
+- The agent's own first words ("Sure.", "Okay."), heard back from a loudspeaker, are no longer taken for yours.
+- Coughs, sneezes and throat clearing are seldom sent as "Yeah." or "Okay." any more, and seldom interrupt an answer.
+- With Smart, "But", "Und dann" or "I've tried the" is no longer sent as a finished message: it waits, and goes with what you
+  say next.
+
+### Changed
+
+- The server's log says why each thing you said was sent, never what it was.
+
 ## [0.4.0]
 
 ### Added

@@ -22,6 +22,7 @@ import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { callerKey, Http, type HttpRequest, People, SessionAccess } from "@earendil-works/pi-roam/v1/server";
 import { MAX_SPEAK_TEXT, ROOM_PATH } from "./contract.ts";
 import { openRoom } from "./door.ts";
+import { writeLog } from "./page-log.ts";
 import { voicePlugin } from "./plugin.ts";
 import { usableSpeech } from "./speech.ts";
 
@@ -150,11 +151,26 @@ async function bridge(socket: import("ws").WebSocket, request: HttpRequest, ctx:
 			return;
 		}
 		const text = data.toString();
+		const batch = logOf(text);
+		if (batch !== undefined) {
+			writeLog(person, batch);
+			return;
+		}
 		if (!isCommand(text)) return;
 		if (upstream.readyState === WebSocket.OPEN) upstream.send(text);
 		else if (upstream.readyState === WebSocket.CONNECTING && early.length < 64) early.push(text);
 	});
 	socket.on("close", () => close());
+}
+
+/** The page's log lines, which come over this connection too and stay here (`page-log.ts`); undefined for anything else. */
+export function logOf(text: string): unknown {
+	if (!text.startsWith('{"type":"log"')) return undefined;
+	try {
+		return JSON.parse(text);
+	} catch {
+		return undefined;
+	}
 }
 
 /** Whether `text` is a command the room takes from its owner (`COMMANDS`), a sentence no longer than the service's. */

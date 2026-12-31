@@ -118,6 +118,17 @@ A steady noise 15 dB below the voice (a fan) makes it less sure. There it cuts G
 does: 7.1 % of the pauses against 4.7 %.
 The model was made for 14 languages, of which the recognizer knows German, English, Spanish, French, Italian, Dutch and Portuguese.
 
+**The words have a say** while `turn` is on: after "and", "the", "Und dann" (`cues.rs`, German and English) it waits the longest pause,
+whatever the model hears, and the `final` says `unfinished: true`, so that a client can wait for the rest.
+
+**Coughs are no words.** A cough, a sneeze or a clearing throat often becomes "Yeah." or "Okay.". A text of up to three words is dropped
+(its `final` and `interim` are empty) when the recognizer's sureness and the detector's average together are below 1.4
+(`VOICE_LEAST_SURE`; 0: never), but never "stop". Measured on throat noises of VocalSound and FSD50K that had become short texts: 7
+in 10 dropped. Short answers in real calls (eot-bench): 2 in 100 dropped. Cups, doors, knocks and keys never got as far as a text.
+
+**The log says why** each utterance ended, never what was said: `turn: sent: sounds finished (0.81) after 0.42 s of silence; 2.3 s of
+speech, 4 words, recognizer 0.95, voice 0.88`. The `final` carries the same as `why`.
+
 ## API
 
 Every request needs `Authorization: Bearer $VOICE_TOKEN`, but `GET /health`.
@@ -172,7 +183,7 @@ when no audio came for the pause and 0.3 s more.
 Settings from the environment: `VOICE_FOLDER` (`<data>/voices`: the voices made here), `VOICE_SAVE` (`1`: Qwen always spares power,
 `0`: never; else on a laptop's battery only), `VOICE_QWEN_SOURCE` (another address with
 Qwen's files, checked all the same), `VOICE_VAD_THRESHOLD` (0.5), `VOICE_VAD_SILENCE` (0.8), `VOICE_VAD_MIN_SPEECH` (0.15),
-`VOICE_VAD_PREROLL_MS` (750), `VOICE_TURN_END` (1: `turn` for clients that do not say), `VOICE_INTERIM_MS` (400; 0: none), `VOICE_INTERIM_MAX_S` (6), `VOICE_ROOM_MAX_ROOMS`,
+`VOICE_VAD_PREROLL_MS` (750), `VOICE_TURN_END` (1: `turn` for clients that do not say), `VOICE_LEAST_SURE` (1.4), `VOICE_INTERIM_MS` (400; 0: none), `VOICE_INTERIM_MAX_S` (6), `VOICE_ROOM_MAX_ROOMS`,
 `_CONNECTIONS`, `_TOTAL_CONNECTIONS`, `_PUBLISHERS`, `_PENDING`, `_BACKLOG_BYTES`, `VOICE_ROOM_HUMAN_QUEUE_S`,
 `VOICE_ROOM_SEND_TIMEOUT_S`.
 
@@ -180,7 +191,7 @@ Qwen's files, checked all the same), `VOICE_VAD_THRESHOLD` (0.5), `VOICE_VAD_SIL
 
 - `crates/engine`: the models, Supertonic's from ONNX files (`onnx.rs`), Parakeet's from a GGUF file (`gguf.rs`). The server knows `src/lib.rs` only: say a sentence, transcribe samples.
 - `crates/qwen`: Qwen3-TTS, a copy of its own repository's library ([its README](crates/qwen/README.md)).
-- `crates/server`: everything else. `natural.rs` holds what `qwen` needs: pieces of text, voices, recordings, speed. `segmenter.rs` cuts utterances, `vad.rs` hears speech, `endings.rs` hears its end, `speech.rs` loads, unloads and
+- `crates/server`: everything else. `natural.rs` holds what `qwen` needs: pieces of text, voices, recordings, speed. `segmenter.rs` cuts utterances, `vad.rs` hears speech, `endings.rs` hears its end, `cues.rs` knows what the words say about it, `speech.rs` loads, unloads and
   decodes ahead, `rooms.rs`, `listen.rs`, `stream.rs` and `api.rs` serve, `socket.rs` is one client's queue, `models.rs`
   downloads.
 

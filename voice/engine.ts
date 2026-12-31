@@ -255,6 +255,7 @@ export class VoiceEngine {
 			this.#send({ type: "reset" });
 			this.#update();
 		},
+		release: ({ text, stopped }) => this.#deliver(text, stopped),
 		log: (message) => this.#log(message),
 	});
 	/** When the agent's speech last started or ended playing (its echo's tail is measured from it). */
@@ -845,10 +846,10 @@ export class VoiceEngine {
 			else this.#report(event.message);
 		} else if (event.type === "final") {
 			const text = event.text.trim();
-			this.#log(`final: ${text.length} chars, decoded in ${event.ms} ms`);
+			this.#log(`final: ${text.length} chars, decoded in ${event.ms} ms${event.why ? `; ${event.why}` : ""}`);
 			// Words, or nothing: noise and the agent's own speech heard back are never sent; a final the next utterance
 			// already follows waits for it (interruption.ts).
-			const message = this.#interruption.final(text);
+			const message = this.#interruption.final(text, event.unfinished);
 			if (message.text) this.#deliver(message.text, message.stopped);
 		}
 		this.#update();
@@ -1275,6 +1276,12 @@ export class VoiceEngine {
 		}
 		if (this.#sendLog === undefined) {
 			this.#logs.splice(0);
+			return;
+		}
+		// Over the voice connection while there is one: a request of its own may be refused, or never answered.
+		if (this.#socket?.readyState === WebSocket.OPEN) {
+			while (this.#logs.length > 0)
+				this.#send({ type: "log", client: this.#client, events: this.#logs.splice(0, MAX_LOG_EVENTS / 2) });
 			return;
 		}
 		const events = this.#logs.splice(0, MAX_LOG_EVENTS);

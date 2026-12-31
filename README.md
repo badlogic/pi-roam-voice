@@ -179,7 +179,7 @@ Open a session, tap the microphone beside Send, and allow the microphone. Pick y
   words, transcripts waiting for the link, Markdown to speech), ported by way of the game lab's copy. Added here: the
   audio unlocked in the starting tap, the wake lock taken again when the page comes back, and microphone errors in
   words.
-- **Diagnostics:** the page's voice log goes to the server's log (`POST /x/badlogic.voice/log`, lines
+- **Diagnostics:** the page's voice log goes to the server's log (over the voice connection, else `POST /x/badlogic.voice/log`; lines
   `[badlogic.voice <person> <client>] …`), since a phone's console is out of reach.
 
 ## Files
@@ -199,6 +199,7 @@ Open a session, tap the microphone beside Send, and allow the microphone. Pick y
 | `speech.ts` | the kind's server, the service's voices, the token drop, `VoiceService` |
 | `bridge.ts` | the voice room's socket, bridged to the service's `/room` |
 | `routes.ts` | a voice's sample, the voice log, the token drop's address |
+| `page-log.ts` | the page's voice log in the server's log |
 | `worker.ts` | `VoiceMode` on the session's worker, the `voice` prompt section and the agents' tools |
 | `web.tsx` | the page's registrations |
 | `voice-button.tsx` | the composer's microphone and orb, and the setup's state or an error under the composer |

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { BargeInDetector } from "../voice/barge-in.ts";
-import { Interruption, isShortEcho, type Sounded } from "../voice/interruption.ts";
+import { Interruption, isShortEcho, type Sounded, UNFINISHED_MS } from "../voice/interruption.ts";
 
 const RATE = 48_000;
 const FRAME = 1024;
@@ -32,6 +32,7 @@ function page(answer: string[]) {
 		cutSpeech: () => done.push("cut"),
 		stopRun: () => done.push("stop"),
 		dropStream: () => done.push("drop"),
+		release: () => {},
 		log: () => {},
 		now: () => now,
 	});
@@ -152,5 +153,49 @@ describe("the microphone at the start of the agent's speech", () => {
 			const far = listen(delay, -20, { from: 1.2, rms: 0.03 });
 			assert.ok(far !== undefined && far > 1 && far < 2, `further away, ${delay} ms: ${far}`);
 		}
+	});
+});
+
+describe("a piece whose words want more", () => {
+	const setup = () => {
+		const released: { text: string; stopped: boolean }[] = [];
+		const interruption = new Interruption({
+			state: () => ({ busy: false, speaking: false, chatMode: false, agentName: undefined, said: () => [] }),
+			cutSpeech: () => {},
+			stopRun: () => {},
+			dropStream: () => {},
+			release: (held) => released.push(held),
+			log: () => {},
+		});
+		return { interruption, released };
+	};
+
+	it("waits for the rest and is sent with it", (context) => {
+		context.mock.timers.enable({ apis: ["setTimeout"] });
+		const { interruption, released } = setup();
+		interruption.speechStart();
+		assert.equal(interruption.final("But", true).text, undefined);
+		context.mock.timers.tick(UNFINISHED_MS - 100);
+		interruption.speechStart();
+		context.mock.timers.tick(10_000);
+		assert.deepEqual(released, [], "the rest is being said");
+		assert.equal(interruption.final("it also hears coughs.").text, "But it also hears coughs.");
+		context.mock.timers.tick(10_000);
+		assert.deepEqual(released, []);
+	});
+
+	it("goes alone when nothing follows, or only a noise does", (context) => {
+		context.mock.timers.enable({ apis: ["setTimeout"] });
+		const { interruption, released } = setup();
+		interruption.speechStart();
+		interruption.final("Und dann", true);
+		context.mock.timers.tick(UNFINISHED_MS + 1);
+		assert.deepEqual(released, [{ text: "Und dann", stopped: false }]);
+		interruption.speechStart();
+		interruption.final("I want the", true);
+		interruption.speechStart();
+		assert.equal(interruption.final("").text, "I want the");
+		context.mock.timers.tick(10_000);
+		assert.equal(released.length, 1);
 	});
 });

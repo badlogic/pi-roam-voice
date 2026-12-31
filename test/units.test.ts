@@ -4,10 +4,11 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isCommand, roomOf } from "../bridge.ts";
+import { isCommand, logOf, roomOf } from "../bridge.ts";
 import { adopted, DEFAULT_SPEED, languagesOf, modelOf, offerOf, resolved, speakingOf } from "../choice.ts";
 import { downloadOf } from "../executables.ts";
 import { executableName } from "../own-process.ts";
+import { writeLog } from "../page-log.ts";
 import { chosen, isBusy, isUsable, NO_PARTS, partsOf, presentIn, together } from "../parts.ts";
 import { saidOf } from "../read-aloud.ts";
 import { base64Of, isPlain, spoken, wavOf } from "../recording.ts";
@@ -39,6 +40,14 @@ describe("the bridge", () => {
 		assert.equal(isCommand(JSON.stringify({ type: "join" })), false);
 		assert.equal(isCommand("not json"), false);
 		assert.equal(isCommand("null"), false);
+	});
+
+	it("keeps the page's log lines to itself", () => {
+		const line = JSON.stringify({ type: "log", client: "abc", events: [{ t: 0, message: "sent" }] });
+		assert.equal(isCommand(line), false);
+		assert.ok(writeLog("5c8a78d5-f196", logOf(line)));
+		assert.equal(logOf(JSON.stringify({ type: "reset" })), undefined);
+		assert.equal(writeLog("5c8a78d5-f196", { events: "none" }), false);
 	});
 });
 
@@ -268,6 +277,7 @@ describe("the agent's echo", () => {
 			cutSpeech: () => did.push("cut"),
 			stopRun: () => did.push("stop"),
 			dropStream: () => {},
+			release: () => {},
 			log: () => {},
 			now: () => now,
 		});

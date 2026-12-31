@@ -51,7 +51,18 @@ pub trait Tts: Send + Sync {
     fn say(&self, sentence: &Sentence, stop: &AtomicBool, sink: Sink) -> Result<()>;
 }
 
+/// What was heard, and how sure the recognizer was of it: of its words' parts on average, and of the least sure one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Said {
+    pub text: String,
+    pub sure: f32,
+    pub least: f32,
+}
+
 pub trait Stt: Send + Sync {
+    /// As `transcribe`, with how sure it is.
+    fn hear(&self, samples: &[f32], stop: &AtomicBool) -> Result<Option<Said>>;
+
     /// The text of `samples` (16 kHz mono, -1 to 1; up to about 32 s), trimmed; empty when nothing was said. The same
     /// samples always give the same text (the server reuses a decode it made ahead). `None` soon after `stop` is set: a
     /// decode nobody needs any more. Blocking. The server calls it from several threads at once: serialize inside if

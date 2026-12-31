@@ -323,6 +323,7 @@ describe("voice interruption by words", () => {
 			cutSpeech: () => did.push("cut speech"),
 			stopRun: () => did.push("stop run"),
 			dropStream: () => did.push("drop stream"),
+			release: () => {},
 			log: () => {},
 			now: () => now,
 		});

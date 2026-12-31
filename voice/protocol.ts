@@ -11,6 +11,8 @@ export type UtteranceEnd = { readonly silence: number; readonly turn: boolean; r
 export type RoomCommand =
 	| { type: "reset" }
 	| ({ type: "vad" } & UtteranceEnd)
+	/** The page's log, which the bridge keeps. */
+	| ({ type: "log" } & LogBatch)
 	| { type: "config"; voice?: string; speed?: number; language?: string }
 	| { type: "speak"; id: string; text: string }
 	| { type: "cancel"; id?: string };
@@ -41,6 +43,7 @@ export type RoomEvent =
 	| { type: "config"; voice: string; speed: number | null; language?: string }
 	| { type: "speak_ack"; id: string; duplicate: boolean }
 	/** This connection's pause was set (from its next utterance on). */
+	| ({ type: "log" } & LogBatch)
 	| { type: "vad"; silence: number }
 	| { type: "tts_start"; id: string; voice: string; sampleRate: number; language?: string }
 	| { type: "tts_done"; id: string; cancelled: boolean }
@@ -48,7 +51,8 @@ export type RoomEvent =
 	| { type: "talking"; participant: string; on: boolean }
 	| { type: "speech_start" }
 	| { type: "speech_end" }
-	| { type: "final"; text: string; ms: number }
+	/** `why`: why it ended and how it sounded, for the log; `unfinished`: its words want more. */
+	| { type: "final"; text: string; ms: number; why?: string; unfinished?: boolean }
 	/** The utterance in progress so far, decoded (never after its final). */
 	| { type: "interim"; text: string; ms: number }
 	| { type: "error"; code: string; message: string; id?: string };

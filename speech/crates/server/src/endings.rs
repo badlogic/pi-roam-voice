@@ -5,13 +5,16 @@
 //! **Without an answer the fixed pause decides**, as if this were off: while the model is downloaded or loaded, when it
 //! fails, and where it is too slow to answer in time. The first answer in a pause puts it in charge.
 //!
+//! **The words have a say:** after "and", "the", "und dann" (`cues.rs`) it waits the longest pause, whatever the model hears.
+//!
 //! It never waits for the model: the question goes to a thread of its own, and an answer that comes after the speaker
 //! went on is dropped. The text is there by then: it was decoded when the pause began.
 
-use crate::segmenter::{Event, Segmenter, RATE};
+use crate::cues::unfinished;
+use crate::segmenter::{Event, Segmenter, Shape, RATE};
 use crate::vad::WINDOW;
 use crate::speech::Speech;
-use speech_engine::Heard;
+use speech_engine::{Heard, Said};
 use std::sync::Arc;
 use tokio::task::JoinHandle;
 
@@ -45,8 +48,11 @@ pub struct Endings {
     fixed: f32,
     /// It failed: it is not asked again on this connection.
     broken: bool,
-    /// The utterance of the last answer, and the samples of it that was about.
-    answered: (u64, usize),
+    answered: Option<Answer>,
+    /// The utterance the words kept from ending when the model would have ended it.
+    held: u64,
+    /// Why the utterance now ending does.
+    why: Option<Why>,
     hearing: Option<Hearing>,
     asked: Option<JoinHandle<Option<(Hearing, f32)>>>,
     /// Samples of the utterance at the last question.
@@ -56,7 +62,7 @@ pub struct Endings {
 impl Endings {
     pub fn new(speech: Arc<Speech>, asked: Asked) -> Self {
         let mut endings = Endings {
-            fixed: speech.pause(), speech, on: false, broken: false, answered: (0, 0), hearing: None, asked: None, last: 0,
+            fixed: speech.pause(), speech, on: false, broken: false, answered: None, held: 0, why: None, hearing: None, asked: None, last: 0,
         };
         endings.set(Asked { turn: asked.turn.or(Some(endings.speech.turn_end)), ..asked });
         endings
@@ -79,21 +85,55 @@ impl Endings {
         segmenter.stalled(idle + earlier)
     }
 
-    /// Whether the model has answered in this pause of `silent` seconds.
-    fn heard_from(&self, segmenter: &Segmenter, silent: f32) -> bool {
-        let (utterance, samples) = self.answered;
-        utterance == segmenter.utterances && since(segmenter, samples).is_some_and(|since| since < silent)
+    /// The model's answer in this pause of `silent` seconds, and the silence there was when it was asked.
+    fn heard_from(&self, segmenter: &Segmenter, silent: f32) -> Option<(f32, f32)> {
+        let answer = self.answered.as_ref().filter(|answer| answer.utterance == segmenter.utterances)?;
+        let since = since(segmenter, answer.samples)?;
+        // A pause shorter than what passed since is another one.
+        (since < silent).then_some((answer.sure, silent - since))
     }
 
-    /// After the segmenter took audio: asks when it is time to, and ends the utterance after the fixed pause when no
-    /// answer came.
-    pub fn listen(&mut self, segmenter: &mut Segmenter) -> Option<Event> {
-        let silent = segmenter.silent().filter(|_| self.on)?;
-        if segmenter.lasted(self.fixed) && !self.heard_from(segmenter, silent) {
-            return segmenter.finish();
+    /// After the segmenter took audio: asks when it is time to, and ends the utterance when enough is known. `said`:
+    /// what was said up to this pause, once it is decoded.
+    pub fn listen(&mut self, segmenter: &mut Segmenter, said: Option<&Said>) -> Option<Event> {
+        let event = self.decide(segmenter, said);
+        if event.is_none() && self.on && segmenter.silent().is_some() {
+            self.ask(segmenter);
         }
-        self.ask(segmenter);
-        None
+        event
+    }
+
+    /// The model answered.
+    pub fn answered(&mut self, answer: Answer, segmenter: &mut Segmenter, said: Option<&Said>) -> Option<Event> {
+        self.answered = Some(answer);
+        self.decide(segmenter, said)
+    }
+
+    fn decide(&mut self, segmenter: &mut Segmenter, said: Option<&Said>) -> Option<Event> {
+        let silent = segmenter.silent().filter(|_| self.on)?;
+        let usual = segmenter.lasted(self.fixed);
+        let why = match self.heard_from(segmenter, silent) {
+            None if usual => Why::NoAnswer,
+            Some((sure, asked)) if enough(segmenter.sounds().spoken, asked, sure) => match said {
+                // The words come a moment later than the first answer at times; without a recognizer they never do.
+                None if !usual => return None,
+                Some(said) if unfinished(&said.text) => {
+                    self.held = segmenter.utterances;
+                    return None;
+                }
+                _ => Why::Finished(sure),
+            },
+            _ => return None,
+        };
+        self.why = Some(why);
+        segmenter.finish()
+    }
+
+    /// Why the utterance that just ended did, for the log and the client.
+    pub fn why(&mut self, segmenter: &Segmenter) -> Turn {
+        let sure = self.answered.as_ref().filter(|answer| answer.utterance == segmenter.utterances).map(|answer| answer.sure);
+        let why = self.why.take().unwrap_or(if self.on { Why::Longest(sure, self.held == segmenter.utterances) } else { Why::Pause });
+        Turn { why, shape: segmenter.shape, smart: self.on }
     }
 
     fn ask(&mut self, segmenter: &Segmenter) {
@@ -129,7 +169,6 @@ impl Endings {
         match answer {
             Some((hearing, sure)) => {
                 let answer = Answer { utterance: hearing.utterance, samples: hearing.samples.len(), sure };
-                self.answered = (answer.utterance, answer.samples);
                 self.hearing = Some(hearing);
                 answer
             }
@@ -160,13 +199,40 @@ pub struct Answer {
     sure: f32,
 }
 
-impl Answer {
-    /// Ends the utterance when that is enough and nobody has spoken since the question.
-    pub fn finish(&self, segmenter: &mut Segmenter) -> Option<Event> {
-        let silent = segmenter.silent()?;
-        let since = since(segmenter, self.samples)?;
-        // A pause shorter than what passed since is another one.
-        (segmenter.utterances == self.utterance && since < silent && enough(segmenter.spoken(), silent - since, self.sure)).then(|| segmenter.finish())?
+/// Why an utterance ended.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Why {
+    /// It sounds finished: how sure the model was.
+    Finished(f32),
+    /// The model gave no answer in time: the fixed pause.
+    NoAnswer,
+    /// The longest wait passed: the model's last answer, and whether the words kept it waiting.
+    Longest(Option<f32>, bool),
+    /// The fixed pause, nothing else being asked for.
+    Pause,
+}
+
+/// An utterance that ended, for the log: how, and how it sounded. Never what was said.
+#[derive(Clone, Copy, Debug)]
+pub struct Turn {
+    pub why: Why,
+    pub shape: Shape,
+    /// Endings were on.
+    pub smart: bool,
+}
+
+impl Turn {
+    /// One line about it once `said` is known; `noise`: it was taken for no words.
+    pub fn line(&self, said: &Said, noise: bool) -> String {
+        let why = match self.why {
+            Why::Finished(sure) => format!("sounds finished ({sure:.2})"),
+            Why::NoAnswer => "fixed pause, the model gave no answer".into(),
+            Why::Longest(sure, held) => format!("longest wait ({}{})", sure.map_or("no answer".into(), |sure| format!("{sure:.2}")), if held { ", the words want more" } else { "" }),
+            Why::Pause => "fixed pause".into(),
+        };
+        let Shape { spoken, silent, voice } = self.shape;
+        let end = if said.text.is_empty() { "nothing recognized" } else if noise { "dropped as noise" } else if unfinished(&said.text) { "the words end open" } else { "sent" };
+        format!("{end}: {why} after {silent:.2} s of silence; {spoken:.1} s of speech, {} words, recognizer {:.2}, voice {voice:.2}", said.text.split_whitespace().count(), said.sure)
     }
 }
 
@@ -210,8 +276,17 @@ mod tests {
         talk(&mut endings, pattern, true).await
     }
 
+    fn said(text: &str) -> Said {
+        Said { text: text.into(), sure: 0.9, least: 0.8 }
+    }
+
     /// `run` on a connection there is already; without `wait` no answer ever comes in time.
     async fn talk(endings: &mut Endings, pattern: &[(usize, usize)], wait: bool) -> Vec<(usize, Event)> {
+        words(endings, pattern, wait, &said("I looked at it.")).await
+    }
+
+    /// `talk`, with what was said.
+    async fn words(endings: &mut Endings, pattern: &[(usize, usize)], wait: bool, said: &Said) -> Vec<(usize, Event)> {
         let mut segmenter = Segmenter::new(Settings { silence: 2.0, ..Default::default() });
         let probabilities: Vec<f32> = pattern.iter().flat_map(|(spoken, silent)| [vec![0.9; *spoken], vec![0.0; *silent]].concat()).collect();
         segmenter.follow(probabilities.clone().into_iter());
@@ -219,9 +294,10 @@ mod tests {
         for window in 0..probabilities.len() {
             let sound: Vec<f32> = (0..512).map(|n| (window * 512 + n) as f32 * 1e-6).collect();
             events.extend(segmenter.accept(&sound).into_iter().map(|event| (window, event)));
-            events.extend(endings.listen(&mut segmenter).map(|event| (window, event)));
+            events.extend(endings.listen(&mut segmenter, Some(said)).map(|event| (window, event)));
             if wait && endings.asked.is_some() {
-                events.extend(endings.answer().await.finish(&mut segmenter).map(|event| (window, event)));
+                let answer = endings.answer().await;
+                events.extend(endings.answered(answer, &mut segmenter, Some(said)).map(|event| (window, event)));
             }
         }
         events
@@ -275,7 +351,7 @@ mod tests {
     /// Windows from the last word to the end of the only utterance: 30 of speech, then silence.
     async fn wait_for(endings: &mut Endings, wait: bool) -> usize {
         endings.hearing = None; // another segmenter counts from 1 again
-        endings.answered = (0, 0);
+        endings.answered = None;
         let events = talk(endings, &[(30, 100)], wait).await;
         let found = ends(&events);
         assert_eq!(found.len(), 1);
@@ -343,17 +419,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn words_that_want_more_wait_the_longest_pause() {
+        let (speech, _) = speech("words", vec![0.99; 200]);
+        for (text, waits) in [("Okay, um I've tried the", true), ("But", true), ("Und dann", true), ("Okay.", false), ("Mach das an.", false)] {
+            let mut endings = Endings::new(speech.clone(), Asked { turn: Some(true), fixed: None });
+            let events = words(&mut endings, &[(30, 100)], true, &said(text)).await;
+            let at = ends(&events)[0].0 - 29;
+            assert!(if waits { LONGEST.contains(&at) } else { (6..12).contains(&at) }, "{text}: {at}");
+        }
+    }
+
+    #[tokio::test]
     async fn an_answer_too_late_counts_for_nothing() {
-        let mut segmenter = Segmenter::new(Settings::default());
+        let (speech, _) = speech("late", vec![]);
+        let mut endings = Endings::new(speech, Asked { turn: Some(true), fixed: None });
+        let whole = said("Fine.");
+        let mut segmenter = Segmenter::new(Settings { silence: 2.0, ..Default::default() });
         segmenter.follow([vec![0.9; 30], vec![0.0; 10], vec![0.9; 10], vec![0.0; 8]].concat().into_iter());
         segmenter.accept(&vec![0.1; 40 * 512]);
-        let answer = Answer { utterance: segmenter.utterances, samples: segmenter.partial().unwrap().len(), sure: 1.0 };
+        let answer = |segmenter: &Segmenter, samples: usize| Answer { utterance: segmenter.utterances, samples, sure: 1.0 };
+        let samples = segmenter.partial().unwrap().len();
         segmenter.accept(&vec![0.1; 5 * 512]);
-        assert!(answer.finish(&mut segmenter).is_none(), "somebody speaks");
+        assert!(endings.answered(answer(&segmenter, samples), &mut segmenter, Some(&whole)).is_none(), "somebody speaks");
         segmenter.accept(&vec![0.1; 13 * 512]);
-        assert!(segmenter.silent().is_some() && answer.finish(&mut segmenter).is_none(), "another pause");
-        let answer = Answer { samples: segmenter.partial().unwrap().len(), ..answer };
-        assert!(matches!(answer.finish(&mut segmenter), Some(Event::End(_))) && !segmenter.speaking);
-        assert!(answer.finish(&mut segmenter).is_none(), "it ended already");
+        assert!(segmenter.silent().is_some() && endings.answered(answer(&segmenter, samples), &mut segmenter, Some(&whole)).is_none(), "another pause");
+        let samples = segmenter.partial().unwrap().len();
+        assert!(endings.answered(answer(&segmenter, samples), &mut segmenter, None).is_none(), "the words are not there yet");
+        assert!(matches!(endings.listen(&mut segmenter, Some(&whole)), Some(Event::End(_))) && !segmenter.speaking);
+        let turn = endings.why(&segmenter);
+        assert_eq!((turn.why, turn.smart), (Why::Finished(1.0), true));
+        assert!(turn.shape.silent > 0.2 && turn.shape.silent < 0.3 && (turn.shape.spoken - 1.6).abs() < 0.2 && turn.shape.voice > 0.7, "{:?}", turn.shape);
+        assert!(endings.answered(answer(&segmenter, samples), &mut segmenter, Some(&whole)).is_none(), "it ended already");
+    }
+
+    #[test]
+    fn the_log_says_why_and_not_what() {
+        let shape = Shape { spoken: 2.31, silent: 0.42, voice: 0.88 };
+        let line = |why, text: &str, noise| Turn { why, shape, smart: true }.line(&said(text), noise);
+        assert_eq!(line(Why::Finished(0.81), "Open the secret file.", false), "sent: sounds finished (0.81) after 0.42 s of silence; 2.3 s of speech, 4 words, recognizer 0.90, voice 0.88");
+        assert!(line(Why::Longest(Some(0.9), true), "Open the", false).starts_with("the words end open: longest wait (0.90, the words want more)"));
+        assert!(line(Why::Finished(0.7), "Yeah.", true).starts_with("dropped as noise: "));
+        assert!(line(Why::Pause, "", false).starts_with("nothing recognized: fixed pause after"));
     }
 }

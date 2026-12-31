@@ -16,11 +16,11 @@ use crate::segmenter::{Segmenter, Settings};
 use crate::text::sentences;
 use crate::turns::{Turn, Turns};
 use anyhow::{bail, ensure, Context, Result};
-use speech_engine::{Ends, Heard, Sentence, Stt, Tts, SAMPLE_RATE};
+use speech_engine::{Ends, Heard, Said, Sentence, Stt, Tts, SAMPLE_RATE};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, Semaphore};
 
@@ -207,6 +207,8 @@ pub struct Speech {
     pub ends: Arc<Models>,
     /// Utterances end when the speaker sounds finished, for clients that do not say whether they want that.
     pub turn_end: bool,
+    /// How sure the recognizer and the detector must be together of a few words alone (0 to 2; 0: anything goes).
+    least_sure: f32,
     pub naturals: Arc<Naturals>,
     stt: Slot<dyn Stt>,
     hears_ends: Slot<dyn Ends>,
@@ -250,6 +252,7 @@ impl Speech {
             supertonic,
             ends,
             turn_end: setting("VOICE_TURN_END", 0.0) > 0.0,
+            least_sure: setting("VOICE_LEAST_SURE", 1.4),
             naturals: Arc::new(naturals),
             stt: Slot(Mutex::new(None)),
             hears_ends: Slot(Mutex::new(None)),
@@ -576,6 +579,11 @@ impl Speech {
         }
     }
 
+    /// Whether what was heard is a throat's noise rather than words (`cues::noise`).
+    pub fn noise(&self, said: &Said, voice: f32) -> bool {
+        crate::cues::noise(&said.text, said.sure + voice, self.least_sure)
+    }
+
     /// The pause that ends an utterance when nobody asks for another.
     pub fn pause(&self) -> f32 {
         self.vad.silence
@@ -649,17 +657,17 @@ impl Speech {
 
     /// The text of a recording.
     pub async fn transcribe(self: &Arc<Self>, samples: Vec<f32>) -> Result<String> {
-        self.decode(Arc::new(samples), &self.finals).await
+        Ok(self.decode(Arc::new(samples), &self.finals).await?.text)
     }
 
-    async fn decode(self: &Arc<Self>, samples: Arc<Vec<f32>>, turns: &Semaphore) -> Result<String> {
+    async fn decode(self: &Arc<Self>, samples: Arc<Vec<f32>>, turns: &Semaphore) -> Result<Said> {
         let _turn = turns.acquire().await?;
         let speech = self.clone();
-        tokio::task::spawn_blocking(move || speech.stt()?.transcribe(&samples, &AtomicBool::new(false))).await??.context("no text")
+        tokio::task::spawn_blocking(move || speech.stt()?.hear(&samples, &AtomicBool::new(false))).await??.context("no text")
     }
 
     /// The text of an utterance still in progress.
-    pub async fn interim(self: &Arc<Self>, samples: Vec<f32>) -> Result<String> {
+    pub async fn interim(self: &Arc<Self>, samples: Vec<f32>) -> Result<Said> {
         self.decode(Arc::new(samples), &self.interims).await
     }
 }
@@ -675,7 +683,9 @@ struct Ahead {
     /// Set once nobody needs it.
     stop: Arc<AtomicBool>,
     started: Arc<AtomicBool>,
-    text: tokio::task::JoinHandle<Result<Option<String>>>,
+    text: tokio::task::JoinHandle<Result<Option<Said>>>,
+    /// The same, once it is there.
+    said: Arc<OnceLock<Said>>,
 }
 
 impl Decoder {
@@ -692,13 +702,24 @@ impl Decoder {
         let samples = Arc::new(samples);
         let (stop, started) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         let (speech, audio, stopped, begun) = (self.speech.clone(), samples.clone(), stop.clone(), started.clone());
+        let said = Arc::new(OnceLock::new());
+        let known = said.clone();
         let text = tokio::spawn(async move {
             let _turn = speech.aheads.acquire().await?;
             begun.store(true, Ordering::SeqCst);
             let engine = speech.clone();
-            tokio::task::spawn_blocking(move || engine.stt()?.transcribe(&audio, &stopped)).await?
+            let heard = tokio::task::spawn_blocking(move || engine.stt()?.hear(&audio, &stopped)).await?;
+            if let Ok(Some(said)) = &heard {
+                let _ = known.set(said.clone());
+            }
+            heard
         });
-        self.ahead = Some(Ahead { samples, stop, started, text });
+        self.ahead = Some(Ahead { samples, stop, started, text, said });
+    }
+
+    /// What was said up to the pause, once it is decoded.
+    pub fn said(&self) -> Option<&Said> {
+        self.ahead.as_ref()?.said.get()
     }
 
     /// The speaker went on, was reset or left: the decode is not needed.
@@ -709,7 +730,7 @@ impl Decoder {
     }
 
     /// The utterance ended: its text, from the decode made ahead when that has exactly these samples.
-    pub fn end(&mut self, samples: Vec<f32>) -> tokio::task::JoinHandle<Result<String>> {
+    pub fn end(&mut self, samples: Vec<f32>) -> tokio::task::JoinHandle<Result<Said>> {
         let speech = self.speech.clone();
         // One still waiting for its turn is dropped: finals have turns of their own.
         let same = self.ahead.as_ref().is_some_and(|ahead| ahead.started.load(Ordering::SeqCst) && *ahead.samples == samples);

@@ -149,6 +149,8 @@ pub struct Detector {
     speech_from: usize,
     silent_from: usize,
     triggered: bool,
+    /// How likely the last window held speech.
+    pub last: f32,
     /// The recent samples, from index `head` on.
     buffer: Vec<f32>,
     head: usize,
@@ -175,6 +177,7 @@ impl Detector {
             speech_from: 0,
             silent_from: 0,
             triggered: false,
+            last: 0.0,
             buffer: vec![],
             head: 0,
             start: None,
@@ -256,6 +259,7 @@ impl Detector {
         let probability = self.state.probability(window);
         #[cfg(test)]
         let probability = self.script.pop().unwrap_or(probability);
+        self.last = probability;
         self.seen += WINDOW;
         if probability > threshold {
             self.silent_from = 0;

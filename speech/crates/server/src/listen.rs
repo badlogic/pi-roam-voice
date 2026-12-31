@@ -5,7 +5,8 @@ use crate::api::{number, refuse, App};
 use crate::segmenter::{Event, Segmenter, MAX_SILENCE, MIN_SILENCE, RATE};
 use crate::socket::{self, Bounds, Out};
 use crate::speech::{Decoder, Speech, NOT_READY};
-use crate::endings::{Asked, Endings};
+use crate::cues::unfinished;
+use crate::endings::{Asked, Endings, Turn};
 use axum::extract::ws::{Message, WebSocketUpgrade};
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -14,6 +15,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use speech_engine::Said;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
@@ -60,16 +62,27 @@ pub fn samples(data: &[u8]) -> Vec<f32> {
 /// A connection's decodes: their texts go out in the order spoken, even when a later one is done first.
 pub struct Finals {
     decoder: Decoder,
-    order: mpsc::UnboundedSender<(Instant, JoinHandle<anyhow::Result<String>>)>,
+    order: mpsc::UnboundedSender<(Instant, Turn, JoinHandle<anyhow::Result<Said>>)>,
 }
 
 impl Finals {
     pub fn new(speech: Arc<Speech>, out: Arc<Out>) -> Self {
-        let (order, mut texts) = mpsc::unbounded_channel::<(Instant, JoinHandle<anyhow::Result<String>>)>();
+        let (order, mut texts) = mpsc::unbounded_channel::<(Instant, Turn, JoinHandle<anyhow::Result<Said>>)>();
+        let judge = speech.clone();
         tokio::spawn(async move {
-            while let Some((started, text)) = texts.recv().await {
+            while let Some((started, turn, text)) = texts.recv().await {
                 match text.await {
-                    Ok(Ok(text)) => out.json(json!({ "type": "final", "text": text, "ms": started.elapsed().as_millis() as u64 })),
+                    Ok(Ok(said)) => {
+                        let noise = judge.noise(&said, turn.shape.voice);
+                        let why = turn.line(&said, noise);
+                        eprintln!("turn: {why}");
+                        let text = if noise { "" } else { &*said.text };
+                        let mut message = json!({ "type": "final", "text": text, "ms": started.elapsed().as_millis() as u64, "why": why });
+                        if turn.smart && unfinished(text) {
+                            message["unfinished"] = true.into();
+                        }
+                        out.json(message);
+                    }
                     Ok(Err(error)) => eprintln!("listen: {error:#}"),
                     Err(error) => eprintln!("listen: {error}"),
                 }
@@ -82,8 +95,13 @@ impl Finals {
         self.decoder.pause(samples);
     }
 
-    pub fn end(&mut self, samples: Vec<f32>) {
-        let _ = self.order.send((Instant::now(), self.decoder.end(samples)));
+    /// What was said up to the pause now going on, once it is decoded.
+    pub fn said(&self) -> Option<&Said> {
+        self.decoder.said()
+    }
+
+    pub fn end(&mut self, samples: Vec<f32>, turn: Turn) {
+        let _ = self.order.send((Instant::now(), turn, self.decoder.end(samples)));
     }
 
     pub fn forget(&mut self) {
@@ -123,13 +141,13 @@ pub async fn handle(State(app): State<Arc<App>>, Query(query): Query<HashMap<Str
                     eprintln!("listen: audio stalled {idle:.1} s mid-utterance; ending it");
                     segmenter.flush()
                 }
-                answer = endings.answer() => answer.finish(&mut segmenter).into_iter().collect(),
+                answer = endings.answer() => endings.answered(answer, &mut segmenter, finals.said()).into_iter().collect(),
                 message = messages.next() => match message {
                     None => break,
                     Some(Message::Binary(data)) => {
                         last = Instant::now();
                         let mut events = segmenter.accept(&samples(&data));
-                        events.extend(endings.listen(&mut segmenter));
+                        events.extend(endings.listen(&mut segmenter, finals.said()));
                         events
                     }
                     Some(Message::Text(text)) => {
@@ -146,7 +164,7 @@ pub async fn handle(State(app): State<Arc<App>>, Query(query): Query<HashMap<Str
                     Event::Resume => finals.forget(),
                     Event::End(samples) => {
                         out.json(json!({ "type": "speech_end" }));
-                        finals.end(samples);
+                        finals.end(samples, endings.why(&segmenter));
                     }
                 }
             }

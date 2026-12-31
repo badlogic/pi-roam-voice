@@ -1,6 +1,7 @@
 //! Pi Roam's speech server. `pi-speech --help` says how to run it, README.md what it serves.
 
 mod api;
+mod cues;
 mod endings;
 mod listen;
 mod models;

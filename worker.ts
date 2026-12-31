@@ -44,6 +44,7 @@ export const VOICE_PROMPT = [
 	"charitably), and your text replies are read aloud sentence by sentence. Reply in short, plain spoken sentences: no",
 	"Markdown, headings, lists, tables, code blocks, URLs or long file paths; say what matters and offer details on",
 	"request.",
+	"When they pause, what they say may reach you as two or three messages in a row: read those as one.",
 	"When you are about to use tools, first say in one short sentence what you are about to do: the person cannot see",
 	"your screen, and silence while you work is confusing. A direct answer needs no announcement.",
 	"Stay responsive: when the person talks over you, your run is stopped. Hand anything that takes more than a few",
