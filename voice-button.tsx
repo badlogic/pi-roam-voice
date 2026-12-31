@@ -4,7 +4,7 @@
 // downloads, then voice mode starts by itself). A tap turns voice mode on (the microphone's permission, the audio
 // unlocked in that tap); on, it is an orb showing what voice mode does (listening, hearing you, the agent working,
 // preparing speech, speaking) that pulses with the sound, and the microphone is its mute switch. Dictation is the
-// microphone lit; ending it is its mute. Each stays where its icon was. A tap on the orb stops the speech while
+// orb with a microphone in it; ending it is its mute. Neither moves when it is tapped. A tap on the orb stops the speech while
 // an answer is read, lets blocked audio play, else turns voice mode off. The state and an error are its label and
 // title; under the composer only an error shows, while it lasts (`VoiceStatus`).
 //
@@ -326,7 +326,7 @@ function VoiceControl({
 	const state = engine.waiting > 0 ? t("waiting", engine.waiting) : t(phaseKey(phase));
 	const error = engine.error;
 	const title = error === undefined ? state : `${state}: ${error}`;
-	/** The microphone (dictation) or the waveform (voice mode); while it runs, lit or the orb. */
+	/** The microphone (dictation) or the waveform (voice mode); while it runs, the orb, dictation's with a microphone in it. */
 	const button = (speaks: boolean) => {
 		// The one that runs, or was tapped last: the setup and an error show on it.
 		const chosen = engine.speaks === speaks;
@@ -365,7 +365,7 @@ function VoiceControl({
 					{active && speaks ? (
 						<span className={styles.orb} data-phase={phase} ref={orb} />
 					) : active ? (
-						<span className={styles.lit} data-phase={phase} ref={orb}>
+						<span className={`${styles.orb} ${styles.hears}`} data-phase={phase} ref={orb}>
 							<MicIcon />
 						</span>
 					) : speaks ? (
@@ -418,15 +418,9 @@ function VoiceControl({
 	);
 	return (
 		<span className={styles.control} data-voice={on ? phase : ready ? "off" : setup?.state}>
+			{/* The microphone stays beside Send, whatever it does. */}
+			{on && !engine.speaks ? null : button(true)}
 			{on && engine.speaks ? mute : button(false)}
-			{on && !engine.speaks ? (
-				// The waveform's place, so that the microphone stays where it was tapped.
-				<IconButton aria-hidden className={styles.place} density="default" disabled hierarchy="tertiary">
-					<WaveIcon />
-				</IconButton>
-			) : (
-				button(true)
-			)}
 			{open ? <SetupSheet onClose={sheet.close} onWait={() => wait(engine.speaks)} /> : null}
 		</span>
 	);

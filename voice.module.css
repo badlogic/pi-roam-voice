@@ -47,33 +47,28 @@
 		background 300ms;
 }
 
-/* Dictation: the microphone, lit; green while it hears somebody. */
-.lit {
-	--level: 0;
-	--lit: #5b6cff;
+/* Dictation: the same orb with a microphone in it, its light less bright so that the white shows. */
+.hears {
 	display: grid;
 	place-items: center;
-	inline-size: 28px;
-	block-size: 28px;
-	border-radius: 50%;
 	color: #fff;
-	background: var(--lit);
-	box-shadow: 0 0 0 calc(var(--level) * 6px) color-mix(in srgb, var(--lit) 35%, transparent);
-	transition:
-		box-shadow 70ms linear,
-		background 300ms;
+	background: radial-gradient(
+		circle at 35% 30%,
+		color-mix(in srgb, var(--orb) 85%, #fff) 0%,
+		var(--orb) 50%,
+		color-mix(in srgb, var(--orb) 75%, #000) 100%
+	);
 }
 
-.lit[data-phase="hearing"] {
-	--lit: #1f9d58;
+.hears > svg {
+	inline-size: 13px;
+	block-size: 13px;
+	stroke-width: 2.6;
 }
 
-.lit[data-phase="connecting"] {
-	opacity: 0.5;
-}
-
-.place {
-	visibility: hidden;
+/* The light says that it is on: no pressed square behind it. */
+.button[data-voice-button="on"]::before {
+	background: none;
 }
 
 .orb[data-phase="listening"] {
