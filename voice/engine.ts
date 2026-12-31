@@ -506,8 +506,7 @@ export class VoiceEngine {
 		this.#running = true;
 		this.error = undefined;
 		this.audioBlocked = false;
-		// Dictation has no switch to unmute with.
-		this.#muted = this.#speaks && (left?.muted ?? false);
+		this.#muted = left?.muted ?? false;
 		this.#set("connecting");
 		this.#baseline = undefined;
 		this.#skip.clear();

@@ -47,25 +47,6 @@
 		background 300ms;
 }
 
-/* Dictation: the same orb with a microphone in it, its light less bright so that the white shows. */
-.hears {
-	display: grid;
-	place-items: center;
-	color: #fff;
-	background: radial-gradient(
-		circle at 35% 30%,
-		color-mix(in srgb, var(--orb) 85%, #fff) 0%,
-		var(--orb) 50%,
-		color-mix(in srgb, var(--orb) 75%, #000) 100%
-	);
-}
-
-.hears > svg {
-	inline-size: 13px;
-	block-size: 13px;
-	stroke-width: 2.6;
-}
-
 /* The light says that it is on: no pressed square behind it. */
 .button[data-voice-button="on"]::before {
 	background: none;

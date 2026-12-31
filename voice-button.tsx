@@ -1,11 +1,11 @@
 // Voice mode and dictation in a session's composer, beside Send, for whoever may send to the conversation's agent: a
 // waveform (voice mode: talking with each other) and a microphone (dictation: each utterance is sent the same, nothing is
-// read aloud, and the agent answers as ever). While one runs, the other's icon is gone. While the speech server can be used, or can be set up on this machine (`voice-setup.tsx`: the first tap asks, then it
-// downloads, then voice mode starts by itself). A tap turns voice mode on (the microphone's permission, the audio
-// unlocked in that tap); on, it is an orb showing what voice mode does (listening, hearing you, the agent working,
-// preparing speech, speaking) that pulses with the sound, and the microphone is its mute switch. Dictation is the
-// orb with a microphone in it; ending it is its mute. Neither moves when it is tapped. A tap on the orb stops the speech while
-// an answer is read, lets blocked audio play, else turns voice mode off. The state and an error are its label and
+// read aloud, and the agent answers as ever). They show while the speech server can be used, or
+// can be set up on this machine (`voice-setup.tsx`: the first tap asks, then it downloads, then the mode starts by itself).
+// A tap turns one on (the microphone's permission, the audio unlocked in that tap). On, both look the same: an orb showing
+// what goes on (listening, hearing you; in voice mode the agent working, preparing speech, speaking) that pulses with the
+// sound, and the microphone, now its mute switch. A tap on the orb stops the speech while an answer is read, lets blocked
+// audio play, else ends the mode. The state and an error are its label and
 // title; under the composer only an error shows, while it lasts (`VoiceStatus`).
 //
 // The engine (`voice/engine.ts`, p2's) is one per conversation shown: leaving the conversation (another session, a
@@ -326,7 +326,7 @@ function VoiceControl({
 	const state = engine.waiting > 0 ? t("waiting", engine.waiting) : t(phaseKey(phase));
 	const error = engine.error;
 	const title = error === undefined ? state : `${state}: ${error}`;
-	/** The microphone (dictation) or the waveform (voice mode); while it runs, the orb, dictation's with a microphone in it. */
+	/** The microphone (dictation) or the waveform (voice mode); while it runs, the orb. */
 	const button = (speaks: boolean) => {
 		// The one that runs, or was tapped last: the setup and an error show on it.
 		const chosen = engine.speaks === speaks;
@@ -362,12 +362,8 @@ function VoiceControl({
 						/>
 					}
 				>
-					{active && speaks ? (
+					{active ? (
 						<span className={styles.orb} data-phase={phase} ref={orb} />
-					) : active ? (
-						<span className={`${styles.orb} ${styles.hears}`} data-phase={phase} ref={orb}>
-							<MicIcon />
-						</span>
 					) : speaks ? (
 						<WaveIcon />
 					) : (
@@ -392,7 +388,7 @@ function VoiceControl({
 		);
 	};
 	const muteLabel = t(engine.muted ? "unmute" : "mute");
-	/** Voice mode's microphone: it shows whether it hears, and switches that. */
+	/** The microphone while a mode is on: it shows whether it hears, and switches that. */
 	const mute = (
 		<Tooltip.Root>
 			<Tooltip.Trigger
@@ -418,9 +414,9 @@ function VoiceControl({
 	);
 	return (
 		<span className={styles.control} data-voice={on ? phase : ready ? "off" : setup?.state}>
-			{/* The microphone stays beside Send, whatever it does. */}
-			{on && !engine.speaks ? null : button(true)}
-			{on && engine.speaks ? mute : button(false)}
+			{/* Either mode, once on: its orb, and the microphone beside Send. */}
+			{button(on ? engine.speaks : true)}
+			{on ? mute : button(false)}
 			{open ? <SetupSheet onClose={sheet.close} onWait={() => wait(engine.speaks)} /> : null}
 		</span>
 	);

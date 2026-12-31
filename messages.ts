@@ -78,9 +78,9 @@ export const messages = voicePlugin.messages({
 		notConfigured:
 			"Voice mode needs its speech server. An owner sets it up in Global's Settings, under Speech service. Qwen is downloaded there, too.",
 		dictateOn: "Dictate",
-		dictateOff: "Stop dictating",
+		dictateOff: "End dictation",
 		voiceOn: "Turn voice mode on",
-		voiceOff: "Turn voice mode off",
+		voiceOff: "End voice mode",
 		stopSpeaking: "Stop speaking",
 		unblock: "Tap to let the audio play",
 		mute: "Mute",
@@ -284,9 +284,9 @@ export const messages = voicePlugin.messages({
 		notConfigured:
 			"Der Sprachmodus braucht seinen Sprachserver. Ein Besitzer richtet ihn in den Einstellungen von Global ein, unter Sprachdienst. Auch Qwen wird dort heruntergeladen.",
 		dictateOn: "Diktieren",
-		dictateOff: "Diktieren beenden",
+		dictateOff: "Diktat beenden",
 		voiceOn: "Sprachmodus einschalten",
-		voiceOff: "Sprachmodus ausschalten",
+		voiceOff: "Sprachmodus beenden",
 		stopSpeaking: "Vorlesen stoppen",
 		unblock: "Tippen, damit der Ton spielt",
 		mute: "Stummschalten",
