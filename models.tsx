@@ -425,7 +425,7 @@ function VoiceRows({
 				<RowList>
 					<PickRow
 						data={{ "data-voice-shown": shown }}
-						label={t("recordedIn")}
+						label={t("language")}
 						onPick={show}
 						options={recorded.map(({ id, name }) => ({ value: id, label: name }))}
 						value={shown}

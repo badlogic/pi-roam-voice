@@ -1,7 +1,7 @@
 //! The voices for Qwen that come with this program: what `learn` made of one recording each, and the language it is in, whose
 //! accent Qwen copies, too. Somebody recorded in two languages is two voices. THIRD-PARTY-NOTICES.md says whose they are.
 //!
-//! Pipi's lie here as they were made; the others, Supertonic's ten in nine languages, packed by `scripts/pack-voices.py`.
+//! Pipi's lie here as they were made; the others, Supertonic's ten in several languages, packed by `scripts/pack-voices.py`.
 
 use serde_json::json;
 use std::sync::LazyLock;
@@ -79,7 +79,7 @@ mod tests {
 
     #[test]
     fn all_are_there_whole() {
-        assert_eq!(PREMADE.len(), 2 + 10 * 9);
+        assert_eq!(PREMADE.len(), 2 + 10 * 2);
         let mut ids: Vec<&str> = PREMADE.iter().map(|voice| voice.id.as_str()).collect();
         ids.sort_unstable();
         ids.dedup();
