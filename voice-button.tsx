@@ -40,6 +40,7 @@ import {
 	type Voices,
 } from "./contract.ts";
 import { MicIcon, MicOffIcon } from "./icons.tsx";
+import { KeptVoices } from "./kept.ts";
 import { messages } from "./messages.ts";
 import { sendLog } from "./page-fetch.ts";
 import { useSpeaking } from "./speaking.ts";
@@ -139,10 +140,10 @@ const NO_PARAMS = {};
 
 /**
  * The conversations whose voice mode is on in this page (`session#conversation`): leaving one suspends it (the
- * microphone, the room and the audio let go), coming back starts it again. Only a tap turning it off forgets it;
- * closing the page forgets everything.
+ * microphone, the room and the audio let go), coming back starts it again, also after the plugin or the page was loaded
+ * anew. Only a tap turning it off forgets it.
  */
-const remembered = new Set<string>();
+const remembered = new KeptVoices();
 
 /** Why voice mode can't start or ended, by conversation: the microphone refused ahead, its models removed. */
 const refused = new Map<string, string>();
@@ -424,9 +425,16 @@ function useVoiceEngine({
 		const mine = all.get(key) ?? new Set<VoiceEngine>();
 		mine.add(engine);
 		all.set(key, mine);
+		const leave = () => {
+			const left = engine.left();
+			if (left !== undefined) remembered.leave(key, left);
+		};
+		addEventListener("pagehide", leave);
 		return () => {
 			// Leaving the conversation suspends its voice mode; it stays remembered.
+			leave();
 			engine.stop();
+			removeEventListener("pagehide", leave);
 			if (live.engines.get(key) === engine) live.engines.delete(key);
 			mine.delete(engine);
 			if (mine.size === 0) all.delete(key);
@@ -441,7 +449,7 @@ function useVoiceEngine({
 		const start = () => {
 			if (document.hidden || !remembered.has(key) || engine.running || engine.phase === "error") return;
 			// One microphone per conversation in the page: a second composer of it (another pane) starts none.
-			if (!othersRunning(key, engine)) void engine.start();
+			if (!othersRunning(key, engine)) void engine.start(remembered.get(key)?.left);
 		};
 		const starting = setTimeout(start);
 		document.addEventListener("visibilitychange", start);

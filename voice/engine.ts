@@ -190,6 +190,21 @@ function baselineOf(view: ConversationView): Baseline {
 	return { entry, live: responses(view).find((answer) => !answer.done)?.key };
 }
 
+/** How an engine was left, for the next one of its conversation: which answers it had read, and how far. */
+export type Left = {
+	/** When (ms): only what was left a moment ago is gone on with. */
+	readonly at: number;
+	readonly muted: boolean;
+	readonly baseline: { readonly entry: number; readonly live?: string | undefined } | undefined;
+	/** The answers read to their end, or not to be read. */
+	readonly read: readonly string[];
+	/** The answers begun, each with how many of its sentences were heard whole. */
+	readonly begun: readonly (readonly [answer: string, sentences: number])[];
+};
+
+/** How long after it was left an answer is gone on with. */
+const LEFT_MS = 60_000;
+
 export class VoiceEngine {
 	phase: VoicePhase = "off";
 	/** Loudness 0..1 of what is heard or said now, for the orb. */
@@ -287,6 +302,10 @@ export class VoiceEngine {
 	readonly #silenced = new Set<string>();
 	/** The next sentence number per answer (the owner's utterance IDs). */
 	readonly #sentenceIndex = new Map<string, number>();
+	/** The sentences of an answer another engine had read already: left out. */
+	readonly #before = new Map<string, number>();
+	/** It goes on with answers, once the room can take their sentences. */
+	#resuming = false;
 	/** The room's people, and who of them is talking now. */
 	readonly #members = new Map<string, RoomMember>();
 	readonly #talking = new Set<string>();
@@ -440,17 +459,27 @@ export class VoiceEngine {
 	}
 
 	/** Starts listening; call from a user gesture (microphone permission, audio playback). */
-	async start(): Promise<void> {
+	async start(left?: Left): Promise<void> {
 		if (this.#running) return;
 		this.#running = true;
 		this.error = undefined;
 		this.audioBlocked = false;
-		this.#muted = false;
+		this.#muted = left?.muted ?? false;
 		this.#set("connecting");
 		this.#baseline = undefined;
 		this.#skip.clear();
+		this.#before.clear();
+		this.#resuming = false;
 		const view = this.#currentView();
-		if (view) this.#prime(view, "at start");
+		if (left?.baseline !== undefined && Date.now() - left.at < LEFT_MS) {
+			this.#baseline = { entry: left.baseline.entry, live: left.baseline.live };
+			this.#resuming = true;
+			for (const answer of left.read) this.#skip.add(answer);
+			for (const [answer, sentences] of left.begun) this.#before.set(answer, sentences);
+			this.#log(
+				`goes on where it was left: ${left.begun.map(([answer, count]) => `${answer} after ${count}`).join(", ")}`,
+			);
+		} else if (view) this.#prime(view, "at start");
 		this.#log(`start: view ${view ? "present" : "absent"}`);
 		addEventListener("pagehide", this.#onHide);
 		document.addEventListener("visibilitychange", this.#onHide);
@@ -495,6 +524,32 @@ export class VoiceEngine {
 		this.rebind();
 		this.#connect();
 		this.#checkContext(this.#micAudioContext);
+	}
+
+	/** How it is left now, for the next engine of the conversation (`start`); nothing while it is off. */
+	left(): Left | undefined {
+		if (!this.#running) return undefined;
+		const now = Date.now();
+		const begun = new Map<string, number>();
+		const answerOf = (id: string) => id.slice(0, id.lastIndexOf("-"));
+		// What waits, is made, or still sounds.
+		const open = [...this.#outstanding.keys(), ...this.#unsent.map(({ id }) => id)];
+		for (const { id, to } of this.#sounded) if (to === undefined || to > now) open.push(id);
+		for (const answer of [...open.map(answerOf), ...this.#chunkers.keys()])
+			if (!this.#silenced.has(answer))
+				begun.set(answer, this.#sentenceIndex.get(answer) ?? Number.POSITIVE_INFINITY);
+		for (const id of open) {
+			const answer = answerOf(id);
+			const index = Number(id.slice(id.lastIndexOf("-") + 1));
+			if (begun.has(answer)) begun.set(answer, Math.min(begun.get(answer)!, index));
+		}
+		return {
+			at: now,
+			muted: this.#muted,
+			baseline: this.#baseline,
+			read: [...this.#skip].filter((answer) => !begun.has(answer)),
+			begun: [...begun].filter(([, sentences]) => Number.isFinite(sentences)),
+		};
 	}
 
 	stop(): void {
@@ -805,6 +860,10 @@ export class VoiceEngine {
 			for (const member of event.members) this.#members.set(member.id, member);
 			this.#sendEnds();
 			if (this.#producer()) this.#sendConfig();
+			if (this.#resuming) {
+				this.#resuming = false;
+				this.#onView(this.#currentView());
+			}
 			// Joined mid-utterance: its remaining audio follows.
 			if (event.current) this.#onSpeechStart(event.current);
 		} else if (event.type === "member_joined" || event.type === "member_updated")
@@ -975,7 +1034,7 @@ export class VoiceEngine {
 		this.#working = (live?.tools ?? []).some((slot) => slot.result === undefined);
 		// Only answers that start after voice mode did are read, and only by the owner's browser (the room says them).
 		if (!this.#baseline) this.#prime(view, "on the first view");
-		if (!this.#producer()) {
+		if (!this.#producer() || this.#resuming) {
 			this.#update();
 			return;
 		}
@@ -996,6 +1055,12 @@ export class VoiceEngine {
 				this.#log(`answer ${answer.key}: new${answer.entry === undefined ? "" : ` (entry ${answer.entry})`}`);
 			}
 			const sentences = chunker.push(answer.text, answer.done || answer.closed);
+			const before = this.#before.get(answer.key) ?? 0;
+			if (before > 0) {
+				const gone = sentences.splice(0, before).length;
+				this.#before.set(answer.key, before - gone);
+				this.#sentenceIndex.set(answer.key, (this.#sentenceIndex.get(answer.key) ?? 0) + gone);
+			}
 			if (this.#producer()) for (const sentence of sentences) this.#enqueue(answer.key, sentence);
 			if (sentences.length > 0 || answer.done)
 				this.#log(`answer ${answer.key}: ${sentences.length} sentences queued${answer.done ? ", done" : ""}`);
