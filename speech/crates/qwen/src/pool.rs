@@ -1,5 +1,6 @@
 //! Fork/join for repeated, short kernels. Caller runs lane 0. No mutex, queue or allocation
 //! per fork. Workers spin while inference is active, then sleep until a caller wakes them.
+mod prompt;
 use std::{
     cell::{Cell, UnsafeCell},
     sync::{
@@ -11,6 +12,12 @@ use std::{
 };
 
 pub fn pin(core: usize) {
+    // Synthetic unit tests can ask for more workers than there are allowed
+    // CPUs. Do not widen the test runner's mask to reach nonexistent lanes.
+    #[cfg(test)]
+    if !crate::engine::cores::valid(core) {
+        return;
+    }
     #[cfg(windows)]
     std::mem::forget(crate::engine::cores::bind(core));
     #[cfg(target_os = "macos")]
@@ -40,6 +47,7 @@ struct Shared {
     done: Vec<Flag>,
     // Do not bill inter-job spin against a visible container CPU quota.
     park_after_job: bool,
+    sleep_from: Flag,
 }
 // Work is published by a release store on start. Only Pool::run writes work,
 // and waits on every done flag (acquire) before reusing or dropping it.
@@ -65,7 +73,10 @@ fn worker(i: usize, s: Arc<Shared>, band: usize) {
             }
             if s.park_after_job || spins == 4096 {
                 spins = 0;
-                if s.park_after_job || t.elapsed() > Duration::from_millis(2) {
+                if s.park_after_job
+                    || i >= s.sleep_from.0.load(Relaxed)
+                    || t.elapsed() > Duration::from_millis(2)
+                {
                     // SeqCst pairs with the sender's fence: either it sees ASLEEP or we see its new job.
                     done.store(seen | ASLEEP, SeqCst);
                     if start.load(SeqCst) == seen {
@@ -119,7 +130,8 @@ pub struct Pool {
     split: Split,
     wide: Cell<bool>,
     limit: Cell<usize>,
-    prefill_weight: usize,
+    prefill_weight: Cell<usize>,
+    trial: Option<std::cell::RefCell<prompt::Calibration>>,
     pub(crate) library: bool,
     shared: Arc<Shared>,
     threads: Vec<JoinHandle<()>>,
@@ -158,11 +170,15 @@ impl Drop for Width<'_> {
 impl Pool {
     pub(crate) fn narrow(&self, n: usize) -> Width<'_> {
         let base = self.split.p;
-        assert!(n == base || n == balanced(base) || n == economy(base));
+        assert!((balanced(base)..=base).contains(&n) || n == economy(base));
         Width(
             &self.limit,
             self.limit.replace(if n == base { usize::MAX } else { n }),
         )
+    }
+    // Give up a core to the other phase while it has a competing job.
+    pub(crate) fn sleep_from(&self, i: usize) {
+        self.shared.sleep_from.0.store(i, Relaxed)
     }
     pub fn new(cpus: &[usize]) -> Self {
         let pool = Self::create(cpus, false, cpus.len()).expect("thread pool");
@@ -186,11 +202,21 @@ impl Pool {
         base: usize,
         park_after_job: bool,
     ) -> Result<Self, String> {
+        Self::create_placed(cpus, library, base, park_after_job, None)
+    }
+    pub(crate) fn create_placed(
+        cpus: &[usize],
+        library: bool,
+        base: usize,
+        park_after_job: bool,
+        groups: Option<&[Vec<usize>]>,
+    ) -> Result<Self, String> {
         if cpus.is_empty() {
             return Err("empty core list".into());
         }
         assert!((1..=cpus.len()).contains(&base));
-        let mut bands = vec![1, economy(base), balanced(base), base];
+        let mut bands = vec![1, economy(base)];
+        bands.extend(balanced(base)..=base);
         bands.dedup();
         let bells = bands
             .into_iter()
@@ -205,13 +231,15 @@ impl Pool {
             bells,
             done: cpus.iter().map(|_| Flag(AtomicUsize::new(0))).collect(),
             park_after_job,
+            sleep_from: Flag(AtomicUsize::new(usize::MAX)),
         });
         let mut pool = Self {
             library,
             shared,
             wide: Cell::new(false),
             limit: Cell::new(usize::MAX),
-            prefill_weight: 1,
+            prefill_weight: Cell::new(1),
+            trial: None,
             split: Split {
                 p: base,
                 e: 0,
@@ -222,10 +250,16 @@ impl Pool {
         };
         for (i, &cpu) in cpus.iter().enumerate().skip(1) {
             let s = pool.shared.clone();
+            let group = groups.map(|groups| groups[i].clone());
             pool.threads.push(
                 thread::Builder::new()
                     .spawn(move || {
-                        pin(cpu);
+                        let _guard = if let Some(group) = group {
+                            Some(crate::engine::cores::bind_group(&group))
+                        } else {
+                            pin(cpu);
+                            None
+                        };
                         let band = s.bells.partition_point(|(start, _)| *start <= i) - 1;
                         worker(i, s, band)
                     })
@@ -234,12 +268,30 @@ impl Pool {
         }
         Ok(pool)
     }
+    /// Auto CLI placement, with one worker per allowed physical core.
+    pub fn physical(ids: &[usize]) -> Self {
+        #[cfg(any(target_os = "linux", windows))]
+        {
+            let groups = crate::engine::cores::sibling_groups(ids);
+            let pool = Self::create_placed(
+                ids,
+                false,
+                ids.len(),
+                crate::engine::cores::quota_bound(),
+                Some(&groups),
+            )
+            .expect("thread pool");
+            std::mem::forget(crate::engine::cores::bind_group(&groups[0]));
+            pool
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
+        Self::new(ids)
+    }
     /// Laboratory CLI pool. Extra workers wait on a separate doorbell.
     pub fn with_helpers(ids: &[usize], helpers: &[usize], weight: usize) -> Self {
         assert!(!ids.is_empty() && (1..=128).contains(&weight));
-        let mut pool =
-            Self::create(&[ids, helpers].concat(), false, ids.len()).expect("thread pool");
-        pool.prefill_weight = weight;
+        let pool = Self::create(&[ids, helpers].concat(), false, ids.len()).expect("thread pool");
+        pool.prefill_weight.set(weight);
         pin(ids[0]);
         pool
     }
@@ -263,11 +315,14 @@ impl Pool {
                 weight: 1,
             };
         }
-        if self.wide.get() && self.split.p + self.split.e < self.threads.len() + 1 {
+        if self.wide.get()
+            && self.prefill_weight.get() > 0
+            && self.split.p + self.split.e < self.threads.len() + 1
+        {
             return Split {
                 p: self.split.p,
                 e: self.threads.len() + 1 - self.split.p,
-                weight: self.prefill_weight,
+                weight: self.prefill_weight.get(),
             };
         }
         self.split

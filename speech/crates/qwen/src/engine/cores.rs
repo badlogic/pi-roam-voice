@@ -1,4 +1,4 @@
-//! Pick one logical CPU per fast core. Affinity is advisory; the public API
+//! Pick one worker per fast core; auto workers may use allowed siblings. Affinity is advisory; the public API
 //! always restores the calling thread, even when the sink unwinds.
 #[cfg(target_os = "linux")]
 mod linux;
@@ -31,12 +31,23 @@ mod platform {
         affinity().map(super::linux::topology).unwrap_or_default()
     }
     pub struct Guard(Option<libc::cpu_set_t>);
-    pub fn bind(core: usize) -> Guard {
+    pub fn bind_group(cpus: &[usize]) -> Guard {
         let prev = affinity();
         if prev.is_some() {
-            crate::pool::pin(core)
+            unsafe {
+                let mut mask: libc::cpu_set_t = mem::zeroed();
+                for &cpu in cpus {
+                    if cpu < libc::CPU_SETSIZE as usize {
+                        libc::CPU_SET(cpu, &mut mask)
+                    }
+                }
+                libc::sched_setaffinity(0, mem::size_of_val(&mask), &mask);
+            }
         }
         Guard(prev)
+    }
+    pub fn bind(core: usize) -> Guard {
+        bind_group(&[core])
     }
     impl Drop for Guard {
         fn drop(&mut self) {
@@ -94,12 +105,21 @@ mod platform {
         super::windows::parse(allowed(), &topology(0), &topology(2))
     }
     pub struct Guard(usize);
-    pub fn bind(core: usize) -> Guard {
-        Guard(if core < usize::BITS as usize {
-            unsafe { SetThreadAffinityMask(GetCurrentThread(), 1usize << core) }
+    pub fn bind_group(cpus: &[usize]) -> Guard {
+        let mut mask = 0;
+        for &cpu in cpus {
+            if cpu < usize::BITS as usize {
+                mask |= 1usize << cpu
+            }
+        }
+        Guard(if mask != 0 {
+            unsafe { SetThreadAffinityMask(GetCurrentThread(), mask) }
         } else {
             0
         })
+    }
+    pub fn bind(core: usize) -> Guard {
+        bind_group(&[core])
     }
     impl Drop for Guard {
         fn drop(&mut self) {
@@ -131,8 +151,11 @@ mod platform {
             })
             .collect()
     }
+    pub fn bind_group(cpus: &[usize]) -> Guard {
+        bind(cpus[0])
+    }
     #[cfg(target_os = "macos")]
-    pub(crate) use crate::apple::bind;
+    pub(crate) use crate::apple::{Guard, bind};
     #[cfg(not(target_os = "macos"))]
     pub struct Guard;
     #[cfg(not(target_os = "macos"))]
@@ -140,7 +163,11 @@ mod platform {
         Guard
     }
 }
-pub(crate) use platform::{bind, valid};
+pub(crate) use platform::{bind, bind_group, valid};
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) fn sibling_groups(ids: &[usize]) -> Vec<Vec<usize>> {
+    policy::siblings(ids, &platform::candidates())
+}
 pub(crate) fn quota_bound() -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -188,4 +215,30 @@ pub(crate) fn request(width: Option<usize>, extra: usize) -> (Vec<usize>, Vec<us
     // Missing processor records: do not invent excluded CPU numbers.
     let valid = (0..usize::BITS as usize).find(|&id| platform::valid(id));
     (vec![valid.unwrap_or(0)], vec![])
+}
+
+/// Only trial slower helpers when the allowed fast tier cannot fill the
+/// predictor, and the spare physical tier has more than a predictor-width
+/// of additional lanes. Never infer heterogeneity from logical ID ordering.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn helper_width(ids: &[usize]) -> Option<usize> {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    if ids.len() < policy::Work::predictor().heads && !quota_bound() {
+        let cpus = platform::candidates();
+        let fastest = cpus.iter().map(|cpu| cpu.tier).max()?;
+        let (base, helpers) = request(None, 128 - ids.len());
+        if base == ids
+            && helpers.len() > policy::Work::predictor().heads
+            && ids
+                .iter()
+                .all(|id| cpus.iter().any(|c| c.id == *id && c.tier == fastest))
+            && helpers
+                .iter()
+                .all(|id| cpus.iter().any(|c| c.id == *id && c.tier < fastest))
+        {
+            return Some(base.len() + helpers.len());
+        }
+    }
+    let _ = ids;
+    None
 }

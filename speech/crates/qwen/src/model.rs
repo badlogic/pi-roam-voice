@@ -653,6 +653,21 @@ impl Model {
         stop: &dyn Fn() -> bool,
         mut emit: impl FnMut(Frame),
     ) -> Timings {
+        self.cooperative(p, prompt, text, seed, max, stop, |frame, next| {
+            emit(frame);
+            next()
+        })
+    }
+    pub(crate) fn cooperative(
+        &self,
+        p: &Pool,
+        prompt: &Prompt,
+        text: &str,
+        seed: u64,
+        max: usize,
+        stop: &dyn Fn() -> bool,
+        mut finish: impl FnMut(Frame, &mut dyn FnMut()),
+    ) -> Timings {
         let t = Instant::now();
         let mut stats = Timings::default();
         let mut rng = Rng(seed);
@@ -674,7 +689,8 @@ impl Model {
                 p,
                 &mut [(&mut cache, count)],
                 x,
-                cfg!(target_arch = "x86_64") && (p.library || std::env::var_os("LAST").is_some()),
+                (cfg!(target_arch = "x86_64") && (p.library || std::env::var_os("LAST").is_some()))
+                    || (cfg!(all(target_os = "macos", target_arch = "aarch64")) && p.library),
                 stop,
             )
         };
@@ -711,19 +727,20 @@ impl Model {
             if stop() {
                 break;
             }
-            emit(frame);
             stats.frames += 1;
-            if stop() || stats.frames == max {
-                break;
-            }
-            let t = Instant::now();
-            let mut x = self.embed(&frame);
-            plus(
-                &mut x,
-                trailing.get(step * d..step * d + d).unwrap_or(&prompt.pad),
-            );
-            h = self.talk.forward(p, &mut cache, x);
-            stats.talk += t.elapsed();
+            finish(frame, &mut || {
+                if stop() || stats.frames == max {
+                    return;
+                }
+                let t = Instant::now();
+                let mut x = self.embed(&frame);
+                plus(
+                    &mut x,
+                    trailing.get(step * d..step * d + d).unwrap_or(&prompt.pad),
+                );
+                h = self.talk.forward(p, &mut cache, x);
+                stats.talk += t.elapsed();
+            });
         }
         if reuse && cache.pos <= 1024 {
             cache.rewind(&prompt.prefix);

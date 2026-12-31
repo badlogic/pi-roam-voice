@@ -7,6 +7,8 @@ mod arm;
 mod packed;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod sme;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod sme8;
 #[cfg(target_arch = "aarch64")]
 use arm as direct;
 #[cfg(target_arch = "x86_64")]
@@ -373,6 +375,10 @@ impl Mat {
         past[off..].copy_from_slice(&x[x.len() - keep..]);
         let len = m.checked_mul(n).unwrap();
         let mut out = Vec::<f32>::with_capacity(len);
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if sme8::run(self, p, &a, &mut out, m) {
+            return out;
+        }
         let y = out.as_mut_ptr() as usize;
         let split = p.split();
         #[cfg(target_arch = "x86_64")]
@@ -502,6 +508,10 @@ impl Mat {
             && (p.library || std::env::var_os("PANEL").is_some());
         #[cfg(target_arch = "aarch64")]
         let panel = m >= 20 && self.prec == Prec::Q4 && isa == Isa::Dot;
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if panel && sme::fused(p, self, x, m, &mut out) {
+            return out;
+        }
         let acts = || {
             if self.prec == Prec::F32 {
                 Act {
@@ -524,11 +534,9 @@ impl Mat {
         #[cfg(target_arch = "aarch64")]
         let next = std::sync::atomic::AtomicUsize::new(0);
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        let sme = if panel {
-            sme::Plan::pack(p, &a, m, k)
-        } else {
-            None
-        };
+        if isa == Isa::Dot && self.prec == Prec::Q8 && sme8::run(self, p, &a, &mut out, m) {
+            return out;
+        }
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         let pairs = if panel {
             sme::Pairs::pack(p, &a, m, k)
@@ -553,15 +561,8 @@ impl Mat {
                             // Mixed-speed Apple cores: give each freed worker another
                             // 16-column tile. Each tile has just one writer.
                             #[cfg(target_os = "macos")]
-                            if let Some(tiles) = &sme
-                                && tiles.owns(id)
-                            {
-                                tiles.run(self, y, m, &next);
-                                return;
-                            }
-                            #[cfg(target_os = "macos")]
                             if let Some(pairs) = &pairs {
-                                pairs.run(self, y, m, &next);
+                                pairs.run(self, y, m, &next, 0);
                                 return;
                             }
                             loop {

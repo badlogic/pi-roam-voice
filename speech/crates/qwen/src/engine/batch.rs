@@ -28,9 +28,9 @@ impl Mode {
 }
 // Check between model steps. Start the throughput clock only when the
 // last prompt joins: one-time prefill is not the sustained frame cost.
-// A 3s reserve is a separate, immediate backstop, even during startup.
+const MIN_BANK_MS: f64 = 3000.;
 fn restore(reserve_ms: f64, ms: f64, frames: usize, target: f64) -> bool {
-    reserve_ms < 3000. || (frames >= 32 && ms >= target * (frames as f64) * 80.)
+    reserve_ms < MIN_BANK_MS || (frames >= 32 && ms >= target * (frames as f64) * 80.)
 }
 #[derive(Debug, Default)]
 pub struct BatchStats {
@@ -186,7 +186,7 @@ impl Engine {
             }
             self.tokens(text)?;
         }
-        let _guard = cores::bind(self.lead);
+        let _guard = cores::bind_group(&self.lead);
         // Later pieces store 16 codec IDs per frame, not PCM. This needs one
         // decoder state and defers decoding secondary pieces until their turn.
         let mut state = None;
@@ -201,6 +201,16 @@ impl Engine {
         // buffered second sentence cannot create fictitious playback lead.
         let end = Cell::new(ms(lead));
         let limit = self.pool.narrow(width);
+        // Coordinator-only cancellation checkpoints run between complete
+        // fork/join regions, including every half-layer of a long prompt and
+        // every decoder packet. Never stay narrow until the *end* of a long
+        // prefill if the caller's reserve is already running out.
+        let stop = || {
+            if width < full && self.pool.n() < full && end.get() - elapsed() < MIN_BANK_MS {
+                limit.restore();
+            }
+            cancel.load(Ordering::Acquire)
+        };
         let first_frame = Cell::new(None::<f64>);
         let generated = Cell::new(0usize);
         let allowance = |_, _, _| {
@@ -312,8 +322,8 @@ impl Engine {
         );
         let frames = timing.frames.iter().sum::<usize>().max(1);
         self.profile = [timing.talk, timing.cp, decoder, front].map(|d| ms(d) / frames as f64);
-        result.end_lanes = self.pool.n();
         result.cancelled = stop();
+        result.end_lanes = self.pool.n();
         result.elapsed_ms = elapsed();
         for (i, piece) in result.pieces.iter_mut().enumerate() {
             piece.frames = timing.frames[i];

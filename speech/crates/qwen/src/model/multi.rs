@@ -209,7 +209,12 @@ impl Model {
                 items.push((&mut job.cache, rows));
             }
             let single = items.len() == 1;
-            let last = p.library && cfg!(target_arch = "x86_64") && single;
+            let last = p.library
+                && cfg!(any(
+                    target_arch = "x86_64",
+                    all(target_os = "macos", target_arch = "aarch64")
+                ))
+                && single;
             let forward = || self.talk.run_many(p, &mut items, x, last, stop);
             let y = if idle || (hybrid_join && ends.last().is_some_and(|&n| n >= d * 48)) {
                 p.during_prefill(forward)

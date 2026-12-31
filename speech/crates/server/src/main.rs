@@ -4,6 +4,7 @@ mod api;
 mod listen;
 mod models;
 mod natural;
+mod power;
 mod rooms;
 mod segmenter;
 #[cfg(test)]

@@ -8,7 +8,7 @@
 
 use crate::text::sentences;
 use anyhow::{anyhow, bail, ensure, Context, Result};
-use qwen_engine::engine::{self, Engine, Support, Voice};
+use qwen_engine::engine::{self, Engine, Mode, Support, Voice};
 use serde_json::{json, Value};
 use speech_engine::ModelFile;
 use std::fs;
@@ -252,6 +252,10 @@ impl Natural for Qwen {
         let Qwen { engine, ready, .. } = self;
         let (_, voice) = ready.last().context("a voice")?;
         let requests: Vec<(&str, u64, usize)> = pieces.iter().map(|text| (*text, SEED, most_frames(text))).collect();
+        // On its battery a machine takes half its cores for what is made well ahead; the first sound is as fast as ever.
+        if heard.is_zero() {
+            engine.set_mode(if crate::power::saving() { Mode::Balanced } else { Mode::Fast });
+        }
         let stats = if heard.is_zero() {
             engine.say_batch(voice, &requests, true, stop, sink)
         } else {

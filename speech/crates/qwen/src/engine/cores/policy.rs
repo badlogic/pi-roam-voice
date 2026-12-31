@@ -111,3 +111,24 @@ fn choose(work: Work, physical: &[Cpu], n: usize) -> Vec<usize> {
     // reach all available cache groups before reusing one.
     chosen
 }
+
+/// In auto mode reserve one physical core per lane, not one particular
+/// logical processor. The scheduler can move that lane to an idle sibling
+/// if the original logical processor is occupied by a foreign thread.
+#[cfg(any(windows, target_os = "linux", test))]
+pub(super) fn siblings(ids: &[usize], candidates: &[Cpu]) -> Vec<Vec<usize>> {
+    ids.iter()
+        .map(|&id| {
+            let mut lane = vec![id];
+            if let Some(top) = candidates.iter().find(|c| c.id == id) {
+                lane.extend(
+                    candidates
+                        .iter()
+                        .filter(|c| c.id != id && c.core == top.core)
+                        .map(|c| c.id),
+                );
+            }
+            lane
+        })
+        .collect()
+}

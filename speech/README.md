@@ -147,7 +147,8 @@ when no audio came for the pause and 0.3 s more.
 - Closes: 1008 a microphone faster than real time for 10 s; 1009 a frame over 64 KB; 1013 too slow (4 MB waiting, or
   nothing taken for 10 s), or full.
 
-Settings from the environment: `VOICE_FOLDER` (`<data>/voices`: the voices made here), `VOICE_QWEN_SOURCE` (another address with
+Settings from the environment: `VOICE_FOLDER` (`<data>/voices`: the voices made here), `VOICE_SAVE` (`1`: Qwen always spares power,
+`0`: never; else on a laptop's battery only), `VOICE_QWEN_SOURCE` (another address with
 Qwen's files, checked all the same), `VOICE_VAD_THRESHOLD` (0.5), `VOICE_VAD_SILENCE` (0.8), `VOICE_VAD_MIN_SPEECH` (0.15),
 `VOICE_VAD_PREROLL_MS` (750), `VOICE_INTERIM_MS` (400; 0: none), `VOICE_INTERIM_MAX_S` (6), `VOICE_ROOM_MAX_ROOMS`,
 `_CONNECTIONS`, `_TOTAL_CONNECTIONS`, `_PUBLISHERS`, `_PENDING`, `_BACKLOG_BYTES`, `VOICE_ROOM_HUMAN_QUEUE_S`,

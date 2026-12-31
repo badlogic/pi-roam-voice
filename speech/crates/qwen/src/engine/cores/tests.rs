@@ -159,3 +159,59 @@ fn tiny_fast_tiers_and_shared_l2() {
     }
     assert_eq!(pick(&only_e), [16, 17, 20, 21, 24, 25, 28, 29]);
 }
+
+#[test]
+fn groups_respect_affinity() {
+    let mut cpus = slots(&[(8, 16)], 2);
+    cpus.retain(|c| c.id >= 3 && c.id != 7);
+    let ids = pick(&cpus);
+    let groups = super::policy::siblings(&ids, &cpus);
+    assert_eq!(&groups[..4], &[vec![3], vec![4, 5], vec![6], vec![8, 9]]);
+    assert_eq!(groups.concat().len(), cpus.len());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn actual_sibling_placement_and_literal_override() {
+    use crate::pool::Pool;
+    use std::sync::Mutex;
+    let read = || unsafe {
+        let mut mask: libc::cpu_set_t = std::mem::zeroed();
+        let n = std::mem::size_of_val(&mask);
+        if libc::sched_getaffinity(0, n, &mut mask) != 0 {
+            return vec![];
+        }
+        (0..libc::CPU_SETSIZE as usize)
+            .filter(|&i| libc::CPU_ISSET(i, &mask))
+            .collect::<Vec<_>>()
+    };
+    let original = read();
+    if original.is_empty() {
+        return;
+    }
+    let ids = super::discover();
+    let groups = super::sibling_groups(&ids);
+    for literal in [false, true] {
+        let intended = if literal {
+            ids.iter().map(|&id| vec![id]).collect::<Vec<_>>()
+        } else {
+            groups.clone()
+        };
+        for group in &intended {
+            assert!(group.iter().all(|id| original.contains(id)));
+        }
+        let p = if literal {
+            Pool::for_engine(&ids)
+        } else {
+            Pool::create_placed(&ids, true, ids.len(), false, Some(&groups))
+        }
+        .unwrap();
+        let snapshots = Mutex::new(vec![Vec::new(); ids.len()]);
+        {
+            let _guard = super::bind_group(&intended[0]);
+            p.run(|lane| snapshots.lock().unwrap()[lane] = read());
+        }
+        assert_eq!(read(), original, "caller affinity must be restored");
+        assert_eq!(snapshots.into_inner().unwrap(), intended);
+    }
+}

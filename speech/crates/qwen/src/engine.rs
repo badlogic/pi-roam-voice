@@ -43,6 +43,8 @@ pub fn convert(official: &Path, out: &Path, progress: &dyn Fn(f32)) -> Result<()
     archive::convert(official, out, progress)
 }
 mod batch;
+mod overlap;
+mod start;
 pub use batch::{BatchStats, Mode};
 mod cache;
 use crate::{
@@ -54,10 +56,15 @@ use crate::{
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::atomic::AtomicBool, time::Instant};
 pub struct Engine {
+    split: usize,
+    auto: Option<overlap::Plan>,
+    groups: Vec<Vec<usize>>,
     mode: Mode,
     pool: Pool,
-    parallel_decoder: Option<(Pool, usize)>,
-    lead: usize,
+    parallel_decoder: Option<(Pool, Vec<usize>)>,
+    adapt_start: bool,
+    narrow_frames: usize,
+    lead: Vec<usize>,
     model: Model,
     voc: Voc,
     dir: PathBuf,
@@ -122,14 +129,18 @@ impl Engine {
         {
             return fail("empty, duplicate, or unavailable decoder CPU IDs");
         }
-        let mut engine = Self::load_inner(dir, Some(model_cpus), None, decoder_cpus)?;
-        engine.parallel_decoder = Some((Pool::for_engine(decoder_cpus)?, decoder_cpus[0]));
+        let mut engine = Self::load_inner(dir, Some(model_cpus), None, decoder_cpus, None)?;
+        engine.parallel_decoder = Some((Pool::for_engine(decoder_cpus)?, vec![decoder_cpus[0]]));
         Ok(engine)
     }
     /// Per-frame component times (talker, CP, decoder, decoder front), ms.
     #[doc(hidden)]
     pub fn diagnostic_profile(&self) -> [f64; 4] {
         self.profile
+    }
+    #[doc(hidden)]
+    pub fn diagnostic_helpers(&self) -> Option<usize> {
+        self.pool.selected_prompt()
     }
     #[doc(hidden)]
     pub fn diagnostic_width(&self) -> usize {
@@ -141,13 +152,22 @@ impl Engine {
         cores: Option<&[usize]>,
         prefill: Option<usize>,
     ) -> Result<Self> {
-        Self::load_inner(dir, cores, prefill, &[])
+        if cores.is_none() && prefill.is_none() {
+            return Self::diagnostic_start(dir, true);
+        }
+        Self::load_inner(dir, cores, prefill, &[], None)
+    }
+    /// Exercise measured overlap even when extra fast cores are available.
+    #[doc(hidden)]
+    pub fn diagnostic_single_pool(dir: &Path) -> Result<Self> {
+        Self::load_inner(dir, None, None, &[], None)
     }
     fn load_inner(
         dir: &Path,
         cores: Option<&[usize]>,
         prefill: Option<usize>,
         decoder_cpus: &[usize],
+        auto_groups: Option<&[Vec<usize>]>,
     ) -> Result<Self> {
         if !cfg!(target_endian = "little") {
             return fail("Qwen requires little-endian");
@@ -166,9 +186,20 @@ impl Engine {
         } else {
             cores::discover()
         };
+        #[cfg(any(target_os = "linux", windows))]
+        let groups = if cores.is_none() {
+            cores::sibling_groups(&ids)
+        } else {
+            ids.iter().map(|&id| vec![id]).collect()
+        };
+        #[cfg(not(any(target_os = "linux", windows)))]
+        let groups: Vec<_> = ids.iter().map(|&id| vec![id]).collect();
+        let lead = auto_groups.unwrap_or(&groups)[0].clone();
         let dir = io(dir.canonicalize(), dir)?;
         let weights = archive::open(&dir, false)?;
         let (config, tok) = archive::assets(&dir)?;
+        #[cfg(target_os = "macos")]
+        let _ = auto_groups;
         #[cfg(target_os = "macos")]
         let pool = if let Some(n) = prefill {
             if n < ids.len() || n > 128 {
@@ -183,21 +214,71 @@ impl Engine {
             Pool::for_engine(&ids)?
         };
         #[cfg(not(target_os = "macos"))]
-        let pool = if prefill.is_some() {
-            return fail("SPEED_PRE currently only for macOS");
+        let helper_width = if cores.is_none() && prefill.is_none() && decoder_cpus.is_empty() {
+            cores::helper_width(&ids)
+        } else {
+            None
+        };
+        #[cfg(not(target_os = "macos"))]
+        let pool = if let Some(count) = prefill.or(helper_width) {
+            #[cfg(any(target_os = "linux", windows))]
+            {
+                if cores.is_some() || count < ids.len() || count > 128 {
+                    return fail("SPEED_PRE requires auto placement and width in decode..=128");
+                }
+                let (base, helpers) = cores::request(None, count - ids.len());
+                if base != ids || base.len() + helpers.len() != count {
+                    return fail("not enough allowed physical cores for SPEED_PRE");
+                }
+                let cpus = [base, helpers].concat();
+                let groups = cores::sibling_groups(&cpus);
+                let mut pool = Pool::create_placed(
+                    &cpus,
+                    true,
+                    ids.len(),
+                    cores::quota_bound(),
+                    Some(&groups),
+                )?;
+                pool.measure_prompt();
+                pool
+            }
+            #[cfg(not(any(target_os = "linux", windows)))]
+            return fail("SPEED_PRE not supported");
+        } else if let Some(groups) = auto_groups {
+            let all = [ids.as_slice(), decoder_cpus].concat();
+            Pool::create_placed(&all, true, ids.len(), cores::quota_bound(), Some(groups))?
         } else if !decoder_cpus.is_empty() {
             Pool::create(&[ids.as_slice(), decoder_cpus].concat(), true, ids.len())?
         } else {
+            #[cfg(any(windows, target_os = "linux"))]
+            if cores.is_none() {
+                Pool::create_placed(&ids, true, ids.len(), cores::quota_bound(), Some(&groups))?
+            } else {
+                Pool::for_engine(&ids)?
+            }
+            #[cfg(not(any(windows, target_os = "linux")))]
             Pool::for_engine(&ids)?
         };
-        let lead = ids[0];
-        let _guard = cores::bind(lead);
+        let calibrate = cfg!(any(
+            all(target_os = "macos", target_arch = "aarch64"),
+            all(any(windows, target_os = "linux"), target_arch = "x86_64")
+        )) && cores.is_none()
+            && prefill.is_none()
+            && decoder_cpus.is_empty()
+            && groups.len() >= 2
+            && !cores::quota_bound();
+        let _guard = cores::bind_group(&lead);
         let voc = Voc::archived(&pool, &weights, &archive::codec()?);
         let model = Model::from_parts(&pool, config, weights, tok, Prec::Q4, Prec::Q4, None);
         Ok(Self {
             pool,
+            split: 0,
+            auto: calibrate.then(overlap::Plan::default),
+            groups,
             mode: Mode::Fast,
             parallel_decoder: None,
+            adapt_start: false,
+            narrow_frames: 0,
             lead,
             model,
             voc,
@@ -205,6 +286,32 @@ impl Engine {
             max: 500,
             profile: [0.; 4],
         })
+    }
+    #[doc(hidden)]
+    pub fn diagnostic_split(&mut self, decoder: usize) -> Result<()> {
+        if self.parallel_decoder.is_some() || decoder > self.groups.len() / 2 {
+            return fail("invalid split");
+        }
+        self.split = decoder;
+        self.auto = None;
+        Ok(())
+    }
+    #[doc(hidden)]
+    pub fn diagnostic_auto(&mut self) -> Result<()> {
+        if self.parallel_decoder.is_some() {
+            return fail("explicit decoder cannot also use the model cores");
+        }
+        self.split = 0;
+        self.auto = Some(overlap::Plan::default());
+        Ok(())
+    }
+    #[doc(hidden)]
+    pub fn diagnostic_selected(&self) -> Option<usize> {
+        if let Some(plan) = &self.auto {
+            plan.width()
+        } else {
+            Some(self.split)
+        }
     }
     pub fn set_max_frames(&mut self, n: usize) -> Result<()> {
         if !(1..=4096).contains(&n) {
@@ -241,7 +348,7 @@ impl Engine {
         }
         let text = transcript.trim();
         let tokens = self.tokens(text)?;
-        let _guard = cores::bind(self.lead);
+        let _guard = cores::bind_group(&self.lead);
         let weights = archive::open(&self.dir, true)?;
         let audio = crate::encode::resample(samples.to_vec(), rate);
         let speaker = crate::encode::speaker(&self.pool, &weights, &audio);
@@ -290,7 +397,7 @@ impl Engine {
             text,
             tokens,
         };
-        let _guard = cores::bind(self.lead);
+        let _guard = cores::bind_group(&self.lead);
         let path = cache.map(|dir| cache::path(dir, json, &language));
         let saved = path
             .as_deref()
@@ -361,15 +468,29 @@ impl Engine {
             });
         }
         self.tokens(text)?;
-        let _guard = cores::bind(self.lead);
+        let _guard = cores::bind_group(&self.lead);
         let mut state = voice.state.clone();
         let mut first = None;
+        let end = std::cell::Cell::new(0.);
+        let try_split = self.diagnostic_selected() != Some(0);
         let mut gate = batch::Gate::new(trim);
+        let compact = AtomicBool::new(false);
+        let adaptive = self.adapt_start.then_some(&compact);
+        let mut rate = self.adapt_start.then(|| start::Rate::new(trim));
         let mut play = |pcm: &[f32], last: bool| {
             if !stop() {
                 gate.pass(pcm, last, |active| {
-                    first.get_or_insert_with(|| start.elapsed());
+                    let elapsed = start.elapsed();
+                    first.get_or_insert(elapsed);
+                    if try_split {
+                        end.set(
+                            elapsed.as_secs_f64().max(end.get()) + active.len() as f64 / 24000.,
+                        );
+                    }
                     sink(active);
+                    if let Some(rate) = &mut rate {
+                        compact.store(rate.accept(start.elapsed(), active), Ordering::Relaxed);
+                    }
                 });
             }
         };
@@ -381,10 +502,30 @@ impl Engine {
             front += f;
             play(&pcm, false)
         };
-        let timing = if let Some((pool, lead)) = &self.parallel_decoder {
+        self.narrow_frames = 0;
+        let timing = if try_split {
+            overlap::run(
+                &self.model,
+                &self.voc,
+                &self.pool,
+                &self.groups,
+                self.split,
+                self.auto.as_mut(),
+                state,
+                &voice.prompt,
+                text,
+                seed,
+                max,
+                &stop,
+                &|| end.get() - start.elapsed().as_secs_f64(),
+                &mut play,
+                &mut decoder,
+                &mut front,
+            )?
+        } else if let Some((pool, lead)) = &self.parallel_decoder {
             let model = &mut self.model;
             let generator = &mut self.pool;
-            let model_lead = self.lead;
+            let model_lead = &self.lead;
             std::thread::scope(|scope| {
                 // No queue. The next frame is computed while this one plays.
                 // The receiver is local to this closure, so even a panicking
@@ -392,8 +533,10 @@ impl Engine {
                 let (tx, rx) = std::sync::mpsc::sync_channel(0);
                 let handle = std::thread::Builder::new()
                     .spawn_scoped(scope, move || {
-                        let _guard = cores::bind(model_lead);
+                        let _guard = cores::bind_group(model_lead);
                         let disconnected = std::cell::Cell::new(false);
+                        let generator = &*generator;
+                        let mut width = None;
                         model.interruptible(
                             generator,
                             &voice.prompt,
@@ -404,19 +547,26 @@ impl Engine {
                             |frame| {
                                 if tx.send(frame).is_err() {
                                     disconnected.set(true)
+                                } else if let Some(flag) = adaptive {
+                                    start::set(generator, &mut width, flag.load(Ordering::Relaxed));
                                 }
                             },
                         )
                     })
                     .map_err(|e| e.to_string())?;
-                let _guard = cores::bind(*lead);
+                let _guard = cores::bind_group(lead);
                 let mut delivered = 0;
+                let mut width = None;
                 for frame in rx {
                     if stop() {
                         break;
                     }
                     decode(pool, frame);
                     delivered += 1;
+                    if let Some(flag) = adaptive {
+                        self.narrow_frames += usize::from(width.is_some());
+                        start::set(pool, &mut width, flag.load(Ordering::Relaxed));
+                    }
                     if stop() {
                         break;
                     }

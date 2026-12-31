@@ -498,6 +498,11 @@ impl Stack {
             if stop() {
                 return Vec::new();
             }
+            let trial = if m >= 64 && i + 1 < self.layers.len() {
+                p.trial_layer(m, i)
+            } else {
+                None
+            };
             let a = prenorm(p, &x, &l.pre, &l.pre_bias, self.eps);
             mark(0);
             let mut qkv = l.qkv.mul(p, &a);
@@ -548,6 +553,9 @@ impl Stack {
             {
                 mark(6);
                 add(p, &mut x, &y, &l.mlp_scale);
+                if let Some(trial) = trial {
+                    trial.finish();
+                }
                 continue;
             }
             let u = l.up_gate.mul(p, &a);
@@ -562,6 +570,9 @@ impl Stack {
             let y = l.down.mul(p, &gated);
             mark(8);
             add(p, &mut x, &y, &l.mlp_scale);
+            if let Some(trial) = trial {
+                trial.finish();
+            }
         }
         if trace {
             eprintln!(
