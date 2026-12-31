@@ -217,6 +217,20 @@ VOICE_TOKEN=secret node tests/client.mjs http://127.0.0.1:8000                  
 `crates/server/tests/fixtures/*.py` made the fixtures: the sentence splits of Supertone's own helper, the detector's
 probabilities in ONNX Runtime, and the utterances sherpa-onnx's rules make of them, which these must equal to the sample.
 
+### Comparing two takes per sentence
+
+For quantized builds where `scripts/compare.mjs` cannot compare the sound, transcribe both sets with the same recognizer
+and settings. Give `node scripts/compare-transcripts.mjs before.jsonl after.jsonl` one line per sentence in each file:
+
+```json
+{"id":"one","reference":"Good morning.","hypothesis":"Good mourning."}
+```
+
+Keep the same IDs and original words in both files. Use `""` for a missing reading. The report gives the mean of the
+per-sentence character error rates (lowercase, punctuation and whitespace folded to spaces) and the IDs that improved or
+worsened. Listen to those pairs: a lower mean can hide a lost word, and the recognizer can be wrong too. This is not a
+pass/fail threshold. Run `node --test tests/compare-transcripts.test.mjs` without models.
+
 ## Building
 
 `cargo build --release` for this machine; it needs Rust and a C compiler (for `ring`, the download's TLS). The output goes
