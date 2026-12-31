@@ -123,7 +123,7 @@ whatever the model hears.
 
 **In the middle of something.** An utterance that a pause ended, with `turn` or without, has `unfinished: true` in its `final` when
 the model was less than 0.3 sure that it was finished (0.2 for a word alone), or when its words end open. `silence` says how many
-seconds ago the last word was. The voice plugin's page sends such a piece only after 5 s of silence in all, or with what follows. Of
+seconds ago the last word was. The voice plugin's page sends such a piece only after 10 s of silence in all, or with what follows. Of
 pauses of a second and more in real calls the model knows 42 to 57 %, the words alone 9 to 26 %; it takes 2 to 4 % of true ends for
 such pauses.
 

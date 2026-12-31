@@ -11,7 +11,7 @@
 
 - The agent's own first words ("Sure.", "Okay."), heard back from a loudspeaker, are no longer taken for yours.
 - Coughs, sneezes and throat clearing are seldom sent as "Yeah." or "Okay." any more, and seldom interrupt an answer.
-- What you break off in the middle ("No, I think um", "Und dann") is no longer sent as a finished message: it waits for up to 5
+- What you break off in the middle ("No, I think um", "Und dann") is no longer sent as a finished message: it waits for up to 10
   seconds of silence, and goes with what you say next.
 - Whoever interrupts the agent is no longer cut off sooner than otherwise, and the microphone hears what you say right after a
   message was sent.

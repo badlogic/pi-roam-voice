@@ -598,10 +598,12 @@ export class VoiceEngine {
 	stop(): void {
 		if (!this.#running) return;
 		this.#log("stop");
+		this.#transcripts.clear();
+		// What was held for more to come was said all the same: now, not some seconds after voice mode is off.
+		this.#forgetUtterances();
 		this.#running = false;
 		clearTimeout(this.#echoTimer);
 		this.#echoes = false;
-		this.#transcripts.clear();
 		this.#release();
 		this.error = undefined;
 		this.audioBlocked = false;

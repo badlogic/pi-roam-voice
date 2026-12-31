@@ -2,7 +2,7 @@
 // talks over them is heard. Through the real barge-in detector, a simulated echo path (delay, attenuation) and the
 // real decision; only the recognizer is played.
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it, type TestContext } from "node:test";
 import { BargeInDetector } from "../voice/barge-in.ts";
 import { Interruption, isShortEcho, type Sounded, UNFINISHED_MS } from "../voice/interruption.ts";
 
@@ -156,8 +156,9 @@ describe("the microphone at the start of the agent's speech", () => {
 	});
 });
 
-describe("a piece whose words want more", () => {
-	const setup = () => {
+describe("a piece in the middle of something", () => {
+	const setup = (context: TestContext) => {
+		context.mock.timers.enable({ apis: ["setTimeout", "Date"] });
 		const released: { text: string; stopped: boolean }[] = [];
 		const interruption = new Interruption({
 			state: () => ({ busy: false, speaking: false, chatMode: false, agentName: undefined, said: () => [] }),
@@ -167,39 +168,80 @@ describe("a piece whose words want more", () => {
 			release: (held) => released.push(held),
 			log: () => {},
 		});
-		return { interruption, released };
+		const say = (text: string, unfinished?: boolean, silence?: number) => {
+			interruption.speechStart();
+			return interruption.final(text, unfinished, silence).text;
+		};
+		return { interruption, released, say, wait: (ms: number) => context.mock.timers.tick(ms) };
 	};
 
 	it("waits for the rest and is sent with it", (context) => {
-		context.mock.timers.enable({ apis: ["setTimeout"] });
-		const { interruption, released } = setup();
+		const { interruption, released, say, wait } = setup(context);
+		assert.equal(say("But", true, 2.25), undefined);
+		wait(UNFINISHED_MS - 2250 - 100);
 		interruption.speechStart();
-		assert.equal(interruption.final("But", true, 2.25).text, undefined);
-		context.mock.timers.tick(UNFINISHED_MS - 2250 - 100);
-		interruption.speechStart();
-		context.mock.timers.tick(10_000);
+		wait(30_000);
 		assert.deepEqual(released, [], "the rest is being said");
-		assert.equal(interruption.final("it also hears coughs.").text, "But it also hears coughs.");
-		context.mock.timers.tick(10_000);
+		assert.equal(interruption.final("it also hears coughs.", false, 0.42).text, "But it also hears coughs.");
+		wait(30_000);
 		assert.deepEqual(released, []);
 	});
 
-	it("goes alone when nothing follows, or only a noise does", (context) => {
-		context.mock.timers.enable({ apis: ["setTimeout"] });
-		const { interruption, released } = setup();
-		interruption.speechStart();
-		interruption.final("Und dann", true, 1.06);
-		context.mock.timers.tick(UNFINISHED_MS - 1060 - 1);
-		assert.deepEqual(released, [], "5 s of silence in all");
-		context.mock.timers.tick(2);
-		assert.deepEqual(released, [{ text: "Und dann", stopped: false }]);
-		interruption.speechStart();
-		assert.equal(interruption.final("Stop.", true, 1).text, "Stop.", "never held");
-		interruption.speechStart();
-		interruption.final("I want the", true);
-		interruption.speechStart();
-		assert.equal(interruption.final("").text, "I want the");
-		context.mock.timers.tick(10_000);
-		assert.equal(released.length, 1);
+	it("goes alone after 10 s of silence in all, whatever pause ended it", (context) => {
+		const { released, say, wait } = setup(context);
+		for (const silence of [1.06, 2.27]) {
+			say("Und dann", true, silence);
+			wait(10_000 - silence * 1000 - 5);
+			assert.deepEqual(released.splice(0), [], `${silence}`);
+			wait(10);
+			assert.deepEqual(released.splice(0), [{ text: "Und dann", stopped: false }], `${silence}`);
+		}
+	});
+
+	it("goes on waiting after a noise, no longer than before", (context) => {
+		const { released, say, wait } = setup(context);
+		say("I want the", true, 1);
+		wait(4000);
+		assert.equal(say("", false, 1.06), undefined);
+		wait(3000);
+		assert.equal(say("Hmm.", false, 1.06), undefined);
+		wait(1900);
+		assert.deepEqual(released, []);
+		assert.equal(say("other file.", false, 0.4), "I want the other file.");
+		say("I want the", true, 1);
+		wait(8000);
+		say("", false, 1.06);
+		wait(1100);
+		assert.deepEqual(released, [{ text: "I want the", stopped: false }]);
+	});
+
+	it("adds up over several pieces, each with its own wait", (context) => {
+		const { released, say, wait } = setup(context);
+		assert.equal(say("Okay, so", true, 2.27), undefined);
+		wait(7000);
+		assert.equal(say("I think um", true, 2.27), undefined);
+		wait(7000);
+		assert.deepEqual(released, []);
+		assert.equal(say("we leave it.", false, 0.4), "Okay, so I think um we leave it.");
+	});
+
+	it("is given up by a stop, which nothing holds", (context) => {
+		const { released, say, wait } = setup(context);
+		say("Okay, so", true, 1);
+		assert.equal(say("Stop.", true, 1), "Stop.");
+		wait(30_000);
+		assert.deepEqual(released, []);
+	});
+
+	it("what the room cut after 30 s of speech waits a usual pause; a finished sentence not at all", (context) => {
+		const { released, say, wait } = setup(context);
+		assert.equal(say("A long story that goes", false, 0.13), undefined);
+		wait(600);
+		assert.equal(say("on and on.", false, 0.4), "A long story that goes on and on.");
+		say("A long story.", false, 0.13);
+		wait(1500);
+		assert.deepEqual(released, [{ text: "A long story.", stopped: false }]);
+		assert.equal(say("Quick.", false, 0.21), "Quick.");
+		assert.equal(say("An older service."), "An older service.");
 	});
 });

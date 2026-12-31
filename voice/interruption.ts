@@ -60,7 +60,14 @@ export type InterruptionDeps = {
  * After a piece in the middle of something (it sounds so, or ends as "But" and "Und dann" do: the room says it) so much silence
  * since its last word sends it alone; what follows sooner goes with it. Mario's choice (31 December 2026).
  */
-export const UNFINISHED_MS = 5000;
+export const UNFINISHED_MS = 10_000;
+
+/**
+ * The room cuts speech that has gone on for 30 s at the first tenth of a second of silence: no pause it ends anything else at is
+ * so short. Such a piece waits as long as a usual pause for the rest.
+ */
+const SPLIT_SILENCE = 0.19;
+const SPLIT_MS = 1500;
 
 /** How long a barge-in candidate may stream before the room reports speech; past it, it was noise. */
 export const CANDIDATE_START_MS = 1500;
@@ -191,6 +198,8 @@ export class Interruption {
 	readonly #held: string[] = [];
 	#heldStopped = false;
 	#heldTimer: ReturnType<typeof setTimeout> | undefined;
+	/** Until when what is held waits for more. */
+	#heldUntil: number | undefined;
 
 	constructor(deps: InterruptionDeps) {
 		this.#deps = deps;
@@ -247,7 +256,7 @@ export class Interruption {
 	 * if its interim transcripts did not. Held when the next utterance already started, and up to UNFINISHED_MS when more
 	 * must come (`unfinished`; `silence`: the seconds since its last word).
 	 */
-	final(text: string, unfinished = false, silence = 0): { text: string | undefined; stopped: boolean } {
+	final(text: string, unfinished = false, silence?: number): { text: string | undefined; stopped: boolean } {
 		const utterance = this.#utterances.shift() ?? {
 			at: this.#now(),
 			candidate: false,
@@ -268,8 +277,20 @@ export class Interruption {
 			if (words) this.#deps.log("final held: the next utterance already started");
 			return { text: undefined, stopped: false };
 		}
-		if (words && unfinished && !isStopCommand(text)) {
-			const left = Math.max(0, UNFINISHED_MS - silence * 1000);
+		if (words) {
+			const split = silence !== undefined && silence < SPLIT_SILENCE;
+			const wait = unfinished ? UNFINISHED_MS : split ? SPLIT_MS : undefined;
+			this.#heldUntil = wait === undefined ? undefined : this.#now() + wait - (silence ?? 0) * 1000;
+			// "Stop" after a piece broken off is no part of it: he gave that up.
+			if (isStopCommand(text)) {
+				if (this.#held.length > 1) this.#deps.log("what was held is dropped: stop");
+				this.#held.splice(0, this.#held.length - 1);
+				this.#heldUntil = undefined;
+			}
+		}
+		// A noise in between ends no waiting.
+		const left = (this.#heldUntil ?? 0) - this.#now();
+		if (this.#held.length > 0 && left > 0) {
 			this.#deps.log(`final held for ${(left / 1000).toFixed(1)} s: more must come`);
 			clearTimeout(this.#heldTimer);
 			this.#heldTimer = setTimeout(() => {
@@ -293,6 +314,7 @@ export class Interruption {
 
 	#release(): { text: string | undefined; stopped: boolean } {
 		clearTimeout(this.#heldTimer);
+		this.#heldUntil = undefined;
 		const text = this.#held.length > 0 ? this.#held.splice(0).join(" ") : undefined;
 		const stopped = this.#heldStopped;
 		this.#heldStopped = false;
