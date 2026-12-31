@@ -318,7 +318,16 @@ impl Natural for Qwen {
     }
 
     fn say(&mut self, voice: &str, language: &str, pieces: &[&str], heard: Duration, stop: &AtomicBool, sink: &mut dyn FnMut(usize, &[f32])) -> Result<()> {
-        self.prepare(voice, language)?;
+        // Begins sooner once it is made ready for that, which takes seconds the first time (`prepare`): until then as ever.
+        let known = |ready: &[((String, String, bool), Voice)], sooner| ready.iter().position(|(key, _)| (key.0.as_str(), key.1.as_str(), key.2) == (voice, language, sooner));
+        let found = if self.faster.ready() { known(&self.ready, true).or_else(|| known(&self.ready, false)) } else { None };
+        match found {
+            Some(at) => {
+                let used = self.ready.remove(at);
+                self.ready.push(used);
+            }
+            None => self.prepare(voice, language)?,
+        }
         let Qwen { engine, ready, .. } = self;
         let (_, voice) = ready.last().context("a voice")?;
         let requests: Vec<(&str, u64, usize)> = pieces.iter().map(|text| (*text, SEED, most_frames(text))).collect();

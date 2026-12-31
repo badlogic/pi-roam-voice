@@ -11,6 +11,7 @@ import { BargeInDetector, Pcm16kResampler } from "../voice/barge-in.ts";
 import { CANDIDATE_START_MS, Interruption, type InterruptionState, isEcho, meaningful } from "../voice/interruption.ts";
 import { bargeInPhase } from "../voice/policy.ts";
 import { parseRoomFrame } from "../voice/protocol.ts";
+import { Resampler } from "../voice/resample.ts";
 import { Lateness, Reserve } from "../voice/reserve.ts";
 import { isStopCommand, SpeechChunker, speakable } from "../voice/speech-text.ts";
 import { PendingTranscripts, type TranscriptTarget } from "../voice/transcripts.ts";
@@ -494,6 +495,31 @@ describe("voice answers read while they stream", () => {
 		assert.deepEqual(chunker.push(calling?.text ?? "", calling?.closed), ["I will hand this to a doer."]);
 		// Text after the call continues where the chunker stopped.
 		assert.deepEqual(chunker.push(`${calling?.text}\nDone. It works.`, true), ["Done.", "It works."]);
+	});
+});
+
+describe("speech at the sound card's rate", () => {
+	it("is the same in pieces as in one, and a tone stays that tone, without noise", () => {
+		for (const to of [48_000, 44_100, 16_000]) {
+			const tone = Float32Array.from(
+				{ length: 24_000 },
+				(_, n) => 0.5 * Math.sin((2 * Math.PI * 3000 * n) / 24_000),
+			);
+			const whole = new Resampler(24_000, to).push(tone, true);
+			assert.ok(Math.abs(whole.length - to) <= 1, `${to}: ${whole.length}`);
+			const pieces = new Resampler(24_000, to);
+			const parts: number[] = [];
+			for (let at = 0, n = 0; at < tone.length; n++) {
+				const next = Math.min(tone.length, at + [1, 77, 1920, 5][n % 4]!);
+				parts.push(...pieces.push(tone.subarray(at, next), next === tone.length));
+				at = next;
+			}
+			assert.deepEqual(parts, [...whole]);
+			let worst = 0;
+			for (let n = 200; n < whole.length - 200; n++)
+				worst = Math.max(worst, Math.abs(whole[n]! - 0.5 * Math.sin((2 * Math.PI * 3000 * n) / to)));
+			assert.ok(worst < 1e-4, `${to}: ${worst}`);
+		}
 	});
 });
 

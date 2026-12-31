@@ -13,6 +13,7 @@
 // reference is one bus that hears both Pi and the people (pibot's tap moved from the stream to that bus), so voices
 // from the speaker are not taken for yours.
 
+import { Resampler } from "./resample.ts";
 import { Lateness, Reserve } from "./reserve.ts";
 
 /** How far ahead a person's audio is scheduled when its stream starts: room relay jitter. */
@@ -21,6 +22,9 @@ const humanPrebufferSeconds = 0.15;
 const humanPrebufferStepSeconds = 0.1;
 const humanPrebufferMaxSeconds = 0.6;
 const pcmScheduleLeadSeconds = 0.02;
+
+/** `undefined`: the same rate. */
+const resamplerFor = (from: number, to: number) => (from === to ? undefined : new Resampler(from, to));
 /** How often what is held back is looked at while something is. */
 const HOLD_TICK_MS = 50;
 /** A stream not finished this long after its last scheduled audio is taken as finished. */
@@ -51,6 +55,8 @@ interface ActivePcmStream {
 	lastChunkWallTime: number | undefined;
 	/** What arrived and isn't scheduled yet. */
 	reserve: Reserve;
+	/** To the sound card's rate; none where the speech has it. */
+	resampler: Resampler | undefined;
 	/** Looks at the reserve again while something is held back. */
 	tick: ReturnType<typeof setInterval> | undefined;
 	/** Everything asked for has arrived. */
@@ -242,6 +248,7 @@ export class SpeechPlayback {
 			cleanup: this.#startFaceAmpLoop(analyser),
 			lastChunkWallTime: undefined,
 			reserve: new Reserve(sampleRate, this.#lateness),
+			resampler: resamplerFor(sampleRate, context.sampleRate),
 			tick: undefined,
 			settled: false,
 			chunks: 0,
@@ -265,6 +272,7 @@ export class SpeechPlayback {
 			stream.settled = true;
 			this.#schedule(stream);
 			stream.reserve = new Reserve(rate, this.#lateness);
+			stream.resampler = resamplerFor(rate, this.#audioContext?.sampleRate ?? rate);
 		}
 		// More audio after the end was asked for: the stream goes on (the next sentence arrived in time).
 		stream.doneRequested = false;
@@ -317,9 +325,14 @@ export class SpeechPlayback {
 	}
 
 	/** Plays `samples` right after what is scheduled. */
-	#play(stream: ActivePcmStream, samples: Float32Array<ArrayBuffer>, rate: number): void {
+	#play(stream: ActivePcmStream, given: Float32Array<ArrayBuffer>, givenRate: number): void {
 		const audioContext = this.#audioContext;
 		if (!audioContext) return;
+		const { resampler } = stream;
+		// The last of it: nothing waits for more.
+		const samples = resampler?.push(given, stream.settled && stream.reserve.held === 0) ?? given;
+		if (samples.length === 0) return;
+		const rate = resampler === undefined ? givenRate : audioContext.sampleRate;
 		const audioBuffer = audioContext.createBuffer(1, samples.length, rate);
 		audioBuffer.copyToChannel(samples, 0);
 		const source = audioContext.createBufferSource();
@@ -331,7 +344,10 @@ export class SpeechPlayback {
 			stream.pendingSources--;
 			this.#maybeFinishPcmStream(stream);
 		};
-		const startAt = Math.max(stream.nextPlayTime ?? 0, audioContext.currentTime + pcmScheduleLeadSeconds);
+		// On a sample of the sound card's: between two, the browser would make each one anew.
+		const card = audioContext.sampleRate;
+		const at = Math.max(stream.nextPlayTime ?? 0, audioContext.currentTime + pcmScheduleLeadSeconds);
+		const startAt = Math.round(at * card) / card;
 		source.start(startAt);
 		stream.nextPlayTime = startAt + audioBuffer.duration;
 		this.#armWatchdog(stream, audioContext);

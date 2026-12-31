@@ -23,6 +23,7 @@
 - On a laptop's battery Qwen uses fewer processor cores for what it makes ahead, where the machine is fast enough for that.
   The first sound comes as soon as before.
 - Qwen's engine is a newer one, faster on Macs with an Apple chip. The model and the voices stay the same.
+- Qwen's speech is clean: the browser added a low noise to it, some 31 dB under the voice, as long as it spoke.
 - Speech starts up to 0.3 s sooner where it comes fast and evenly.
 - The server's log says who deleted a voice.
 
