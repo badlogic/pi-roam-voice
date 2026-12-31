@@ -4,8 +4,9 @@ Speech to text and text to speech on this machine, as one executable: no Python,
 (the folder above) ships it for six systems and runs it.
 
 - **Speech to text:** Silero VAD 6.3 and Parakeet TDT 0.6B v3 (25 European languages).
-- **Text to speech:** Supertonic 3 (10 voices, 31 languages).
-- **Models** are downloaded once into a data folder, about 1.1 GB, each file checked against its SHA-256; a download
+- **Text to speech:** Supertonic 3 (10 voices, 31 languages); Qwen3-TTS 1.7B Base (voices made of recordings, 10
+  languages; AVX2 or an Apple chip).
+- **Models** are downloaded once into a data folder, about 1.1 GB, and 2.0 GB for Qwen where it is asked for, each file checked against its SHA-256; a download
   that broke goes on where it stopped.
 
 ```sh
@@ -63,6 +64,20 @@ Medians on an Intel i9-13900 (8 fast and 16 slow cores), for sentences of 1.9, 6
 | both models from a cold disk | 1.1 s |
 | memory | 1.0 GB |
 
+**Qwen3-TTS** says what waits in one go, up to 3 sentences or 320 characters: they sound better together, and each go costs
+a new start. In a room, sentences that come while it is heard gather until 2 s of speech are left (or two and a half
+times what the last start took), or until a go is full; it never works more than 12 s ahead. While something is heard, up to 4 full goes are made
+together, which is a third less work. The same text sounds the
+same each time. A cancel ends it within a frame of 80 ms or a layer of the start. Medians there, on 4 of the fast cores, with
+a recording of 10 s:
+
+| | |
+| --- | --- |
+| first audio | 330 to 520 ms |
+| computing for a second of speech | 0.46 s |
+| the model from the page cache | 0.1 s |
+| memory with the recognizer | 2.1 GB, 1.1 GB of it the mapped file; 3 GB for a moment while a voice is made of 23 s |
+
 ## How well it hears
 
 The recognizer computes what NVIDIA's model computes: the same features (NeMo's), its weights in 8 bits with a scale for
@@ -89,13 +104,19 @@ Every request needs `Authorization: Bearer $VOICE_TOKEN`, but `GET /health`.
 | | |
 | --- | --- |
 | `GET /health` | `{"ok": true, "server": "pi-speech", "version", "api"}`, without the token. `api` counts up when an older client would no longer do |
-| `GET /voices` | the engine, its voices (`supertonic-F1`, the default, to `supertonic-M5`) and languages |
-| `POST /speak` | `{"text", "voice"?, "engine"?, "speed"?, "language"?}` to `audio/wav`, 44.1 kHz mono; `speed` 0.5 to 2 (1.05); at most 2000 characters |
+| `GET /voices` | the engines, the first the default: `supertonic` (`supertonic-F1`, the default voice, to `supertonic-M5`) and `qwen` (the voices that come along with their `language`, then those made here, `made: true`), each with its languages, `speeds` (whether `speed` counts) and `state`: only `ready` can speak |
+| `POST /voices` | `{"name", "text", "audio"}` to `{"id", "name", "made"}`: a voice for `qwen` of a recording, a WAV file in base64 of 5 to 30 s, of somebody saying `text` |
+| `DELETE /voices/<id>` | deletes a voice made here |
+| `POST /transcribe` | a WAV file of 5 to 30 s to `{"text"}` |
+| `POST /speak` | `{"text", "voice"?, "engine"?, "speed"?, "language"?}` to `audio/wav`, mono, 44.1 kHz (`qwen`: 24 kHz); `speed` 0.5 to 2 (1.05); at most 2000 characters |
 | `WS /speak/stream` | the same requests in order, streamed while they are made; can be cancelled |
 | `WS /listen[?silence=]` | 16 kHz mono PCM16 in; `speech_start`, `speech_end`, `final` out |
 | `WS /room[?silence=]` | a voice room: one owner whose speech everyone hears, microphones relayed, interim texts |
-| `GET /models` | `{"state": "missing" \| "downloading" \| "ready" \| "failed", "done", "total", "error"}`, bytes |
-| `POST /models/download` | starts the download (`202`, then as `GET /models`) |
+| `GET /models` | `{"state": "missing" \| "downloading" \| "ready" \| "failed", "done", "total", "error", "parts"}`, bytes; `parts`: the same for `parakeet`, `supertonic` and `qwen`, the first two of which are the whole. Qwen's `state` is also `checking` (tried out), `slow` or `unsupported`, its `speed` `{"factor", "first"}`: seconds of computing for a second of speech, and to the first sound |
+| `POST /models/download` | `{"parts"}?` (`parakeet` and `supertonic` without): starts their download (`202`, then as `GET /models`) |
+| `DELETE /models/supertonic`, `DELETE /models/qwen` | deletes one; the voices made stay |
+| `POST /models/qwen/download` | starts its download; when `slow`, measures again |
+| `POST /models/qwen/accept` | uses it although it is `slow` |
 
 Without models `/listen` and `/room` answer 503 `{"code": "not_ready"}` and `/speak` fails with a message.
 
@@ -118,12 +139,16 @@ when no audio came for the pause and 0.3 s more.
   `member_left`, `config`, `speak_ack {id, duplicate}`, `tts_start`, `tts_done {id, cancelled}`, `tts_error`,
   `talking {participant, on}`; to the one who speaks `speech_start`, `interim {text, ms}` (the words so far, every 0.4 s
   over the first 6 s), `speech_end`, `final`; `error {code, message, id?}`.
+- With a voice of `qwen` several `speak`s may be said in one go: `tts_start` and the audio carry the first one's id, `tts_done`
+  comes for each at its end, and a cancel of one ends what is made together. An id `<answer>-<n>` says which answer a
+  sentence is of: a voice is told its recording's language, or English or German for an answer surely in that.
 - Binary: `kind u8, n u8, id, a zero when 2 + n is odd, PCM16LE`. Kind 1: the agent's speech, `id` the utterance. Kind 2: a
   person's microphone at 16 kHz, `id` the participant; never to their own connections.
 - Closes: 1008 a microphone faster than real time for 10 s; 1009 a frame over 64 KB; 1013 too slow (4 MB waiting, or
   nothing taken for 10 s), or full.
 
-Settings from the environment: `VOICE_VAD_THRESHOLD` (0.5), `VOICE_VAD_SILENCE` (0.8), `VOICE_VAD_MIN_SPEECH` (0.15),
+Settings from the environment: `VOICE_FOLDER` (`<data>/voices`: the voices made here), `VOICE_QWEN_SOURCE` (another address with
+Qwen's files, checked all the same), `VOICE_VAD_THRESHOLD` (0.5), `VOICE_VAD_SILENCE` (0.8), `VOICE_VAD_MIN_SPEECH` (0.15),
 `VOICE_VAD_PREROLL_MS` (750), `VOICE_INTERIM_MS` (400; 0: none), `VOICE_INTERIM_MAX_S` (6), `VOICE_ROOM_MAX_ROOMS`,
 `_CONNECTIONS`, `_TOTAL_CONNECTIONS`, `_PUBLISHERS`, `_PENDING`, `_BACKLOG_BYTES`, `VOICE_ROOM_HUMAN_QUEUE_S`,
 `VOICE_ROOM_SEND_TIMEOUT_S`.
@@ -131,7 +156,8 @@ Settings from the environment: `VOICE_VAD_THRESHOLD` (0.5), `VOICE_VAD_SILENCE` 
 ## Code
 
 - `crates/engine`: the models, Supertonic's from ONNX files (`onnx.rs`), Parakeet's from a GGUF file (`gguf.rs`). The server knows `src/lib.rs` only: say a sentence, transcribe samples.
-- `crates/server`: everything else. `segmenter.rs` cuts utterances, `vad.rs` hears speech, `speech.rs` loads, unloads and
+- `crates/qwen`: Qwen3-TTS, a copy of its own repository's library ([its README](crates/qwen/README.md)).
+- `crates/server`: everything else. `natural.rs` holds what `qwen` needs: pieces of text, voices, recordings, speed. `segmenter.rs` cuts utterances, `vad.rs` hears speech, `speech.rs` loads, unloads and
   decodes ahead, `rooms.rs`, `listen.rs`, `stream.rs` and `api.rs` serve, `socket.rs` is one client's queue, `models.rs`
   downloads.
 

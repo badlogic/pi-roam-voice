@@ -33,6 +33,20 @@ export const FAKE_VOICES = {
 			],
 			defaultLanguage: "en",
 		},
+		// Listed by every server that knows them; `state` as the stand-in's `qwen`.
+		{
+			id: "qwen",
+			name: "Qwen3-TTS",
+			streaming: true,
+			sampleRate: 24000,
+			voices: [] as { id: string; name: string; made: boolean; language: string }[],
+			languages: [
+				{ id: "en", name: "English" },
+				{ id: "de", name: "Deutsch" },
+			],
+			defaultLanguage: "en",
+			state: "missing",
+		},
 	],
 	default: { engine: "supertonic", voice: "supertonic-F1", language: "en" },
 };
@@ -68,6 +82,10 @@ export type FakeSpeech = {
 	/** What `/health` and `/models` answer: changed by a test. */
 	health: unknown;
 	models: unknown;
+	/** The Qwen voices: how far they are, and those made (as `/voices` takes them). */
+	qwen: string;
+	supertonic: string;
+	readonly made: Map<string, { name: string; text: string; audio: string }>;
 	close(): Promise<void>;
 };
 
@@ -76,7 +94,14 @@ export async function fakeSpeech(token: string): Promise<FakeSpeech> {
 	const rooms: RoomConnection[] = [];
 	const spoken: unknown[] = [];
 	const authorized = (request: IncomingMessage) => request.headers.authorization === `Bearer ${token}`;
-	const told = { health: OURS as unknown, models: READY as unknown };
+	const made: FakeSpeech["made"] = new Map();
+	const told = { health: OURS as unknown, models: READY as unknown, qwen: "missing", supertonic: "ready" };
+	/** Its body. */
+	const bodyOf = async (request: IncomingMessage) => {
+		const chunks: Buffer[] = [];
+		for await (const chunk of request) chunks.push(chunk as Buffer);
+		return Buffer.concat(chunks);
+	};
 	const server = createServer(async (request, response) => {
 		const json = (value: unknown) =>
 			response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(value));
@@ -89,17 +114,55 @@ export async function fakeSpeech(token: string): Promise<FakeSpeech> {
 			return;
 		}
 		if (request.method === "GET" && request.url === "/voices") {
-			json(FAKE_VOICES);
+			const [quick, qwen] = FAKE_VOICES.engines;
+			const voices = [...made].map(([id, { name }]) => ({ id, name, made: true, language: "" }));
+			json({ ...FAKE_VOICES, engines: [quick, { ...qwen, voices, state: told.qwen }] });
+			return;
+		}
+		if (request.url?.startsWith("/models/")) {
+			if (request.url === "/models/download") {
+				const { parts } = JSON.parse((await bodyOf(request)).toString("utf8")) as { parts: string[] };
+				if (parts.includes("qwen") && told.qwen === "missing") told.qwen = "downloading";
+				if (parts.includes("supertonic") && told.supertonic === "missing") told.supertonic = "downloading";
+			}
+			if (request.url === "/models/qwen/download") told.qwen = "checking";
+			if (request.url === "/models/qwen/accept") told.qwen = "ready";
+			if (request.method === "DELETE")
+				told[request.url.slice("/models/".length) as "qwen" | "supertonic"] = "missing";
+			json({});
+			return;
+		}
+		if (request.method === "POST" && request.url === "/transcribe") {
+			json({ text: `heard ${(await bodyOf(request)).length} bytes` });
+			return;
+		}
+		if (request.method === "POST" && request.url === "/voices") {
+			const voice = JSON.parse((await bodyOf(request)).toString("utf8")) as {
+				name: string;
+				text: string;
+				audio: string;
+			};
+			if (voice.audio === "") {
+				response.writeHead(400).end(JSON.stringify({ error: "the recording is silent" }));
+				return;
+			}
+			const id = `qwen-${made.size}abc`;
+			made.set(id, voice);
+			json({ id, name: voice.name, made: true });
+			return;
+		}
+		if (request.method === "DELETE" && request.url?.startsWith("/voices/")) {
+			response.writeHead(made.delete(request.url.slice("/voices/".length)) ? 204 : 404).end();
 			return;
 		}
 		if (request.method === "GET" && request.url === "/models") {
-			json(told.models);
+			const part = (state: string) => ({ state, done: 1, total: 4, error: null, speed: { factor: 1.4, first: 1 } });
+			const parts = { parakeet: part("ready"), supertonic: part(told.supertonic), qwen: part(told.qwen) };
+			json(told.models === READY ? { ...READY, parts } : told.models);
 			return;
 		}
 		if (request.method === "POST" && request.url === "/speak") {
-			const chunks: Buffer[] = [];
-			for await (const chunk of request) chunks.push(chunk as Buffer);
-			spoken.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+			spoken.push(JSON.parse((await bodyOf(request)).toString("utf8")));
 			response.writeHead(200, { "Content-Type": "audio/wav" }).end(FAKE_WAV);
 			return;
 		}
@@ -178,6 +241,7 @@ export async function fakeSpeech(token: string): Promise<FakeSpeech> {
 		url: `http://127.0.0.1:${port}`,
 		rooms,
 		spoken,
+		made,
 		close: async () => {
 			for (const client of sockets.clients) client.terminate();
 			sockets.close();

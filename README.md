@@ -15,8 +15,8 @@ voice mode is on, the conversation's prompt asks for short spoken answers.
   quiet", "never mind") to stop the agent too.
 - **Tap the orb** while an answer is read to stop the reading; tap it again to turn voice mode off. The small
   microphone beside it mutes you while keeping voice mode on.
-- **Your voice:** Your settings → Voice: the voice (a tap plays it), the language it speaks, the speed, and the pause before what you said is sent. These are your preferences:
-  the same in every conversation and on every browser.
+- **Your settings → Voice:** the language it speaks, the speed (Supertonic) and the pause before what you said is sent:
+  yours, in every conversation and on every browser. The model and the voice are [the whole Pi's](#the-model-and-the-voice).
 - **On a phone:** the tap that turns voice mode on also unlocks the audio (iOS Safari plays audio only after a tap).
   The screen stays on while voice mode runs, where the browser can keep it on. If the browser holds the audio back
   (after a locked screen, or after you come back to a conversation whose voice mode was on), the line says so and the
@@ -38,10 +38,9 @@ Or from a terminal on the Pi's machine:
 pi-roam plugin install https://github.com/badlogic/pi-roam-voice
 ```
 
-That's all. Tap the microphone in a session, accept the voices' licence, and the Pi downloads what it needs and starts
-listening.
+That's all. Tap the microphone in a session, tick what to download, and the Pi fetches it and starts listening.
 
-The speech server's executable for the Pi's system (6 MB) is part of that download: a file CI built from `speech/` and
+The speech server's executable for the Pi's system (10 MB) is part of that download: a file CI built from `speech/` and
 tried on a machine of its kind. It comes from this repository at a commit written in the source (`executables.ts`), and
 it runs only when its length and sha256 are the ones written there.
 
@@ -50,35 +49,63 @@ The plugin has no runtime dependencies: Pi Roam, React and Elanor are the runnin
 ## The speech server
 
 Voice mode works with one speech server, `pi-speech`: speech to text with Silero VAD and Parakeet TDT 0.6B v3, text to
-speech with Supertonic 3, on the CPU. The plugin runs its own (one executable per system). It runs on the Pi's
+speech with Supertonic 3 or Qwen3-TTS 1.7B, on the CPU. The plugin runs its own (one executable per system), on the Pi's
 machine or on another one. The **Speech service** (`badlogic.voice.speech`) says where: Global's Settings (Settings →
 What is here, under Configuration).
 
 ### On this machine
 
-The default. **On a fresh install nothing runs and nothing is downloaded** until an Admin of Global accepts the voices'
-licence (use restrictions included), once for the Pi:
+The default. **On a fresh install nothing runs and nothing is downloaded** until an Admin of Global taps **Download**: at the
+first tap on the microphone in any session, or in Global's Settings → Speech service. Both show the same list:
 
-- **At the microphone:** the first tap in any session says what is downloaded (1.1 GB, once), where it stays and what the
-  licence asks. **Accept and download** starts it. It goes on with the sheet closed and shows under the composer and as a
-  ring around the microphone; once done, voice mode starts listening there by itself. The browser asks for the microphone
-  at the tap already. A tap while it downloads, by anyone, waits for it in their session too.
-- **In the Settings:** **Accept and download 1.1 GB**, the same download.
+| | | |
+| --- | --- | --- |
+| Speech recognition | Parakeet, always needed | 0.7 GB |
+| Supertonic | answers fastest | 0.4 GB |
+| Qwen | warmer, from a recording | 2.0 GB |
 
-Who isn't an Admin of Global reads who can do it. A failure is said, tried again by itself, and at once with **Try
-again**. An agent can choose this machine (`badlogic__voice__speech__configure`, `own: true`), but not accept the licence.
-Who accepted and when is kept in the plugin's `setups` table.
-
-- **Remove downloaded models** in the Settings, for who may manage it (people, not agents): stops the server for everyone,
-  deletes `badlogic.voice/models` and forgets the acceptance, so the next tap on a microphone asks again. Not while it
-  downloads.
+- Everything ticked comes in one go, with its progress in the rows. Closing the list doesn't stop it. Voice mode starts
+  listening by itself where the microphone was tapped, as soon as it can hear and speak.
+- With the download the licences are accepted, Supertonic's use restrictions included, once for the Pi. Who and when is
+  kept in the plugin's `setups` table, what was ticked in `wants`. An agent can choose this machine
+  (`badlogic__voice__speech__configure`, `own: true`), but not download.
+- Who isn't an Admin of Global reads that an admin does it.
+- Later the Speech service's page downloads or removes a model in its row (people who may manage it, not agents). Removing
+  the last one deletes everything, and the next tap on a microphone shows the list again.
 - Its models go into the Pi's cache folder (`badlogic.voice/models`), each file checked; a download that broke goes on
   where it stopped. The Settings show how far it is, then the server's version and voices.
 - It listens on 127.0.0.1 only, on a free port, with a token made at each start. It starts and ends with the Pi, and is
   started again should it die.
-- It holds the models in memory (1.0 to 1.3 GB) only while voice mode is in use, and 10 minutes after.
+- It holds the models in memory (0.9 GB, with Qwen 2.1 GB) only while voice mode is in use, and 10 minutes after.
 - What you say never leaves the machine the Pi runs on.
 - Systems: Linux (any), macOS and Windows, x64 and arm64. Elsewhere the Settings offer another machine only.
+
+### The model and the voice
+
+They are the whole Pi's: who manages the Speech service chooses them on its page, for everyone (`speakers` table; each
+model keeps its voice). A voice somebody chose for themselves before 0.3 counts no more, but an admin's becomes the
+Pi's.
+
+| | Supertonic | Qwen |
+| --- | --- | --- |
+| voices | 10 | Pipi (EN), Pipi (DE), and those you add |
+| languages | 31 | 10 |
+| memory of the server while used | 0.9 GB | 2.1 GB |
+| first sound, i9-13900, 4 fast cores | 0.04 to 0.15 s | 0.33 to 0.5 s |
+| computing for a second of speech there | 0.01 s | 0.4 to 0.5 s |
+| where | everywhere | processors with AVX2, Apple chips |
+
+- Only the one that speaks is in memory.
+- **Add a voice** for Qwen: **Record**, reading a short text aloud, or **Choose a file** the browser can play (WAV, MP3,
+  M4A), 5 to 30 s; about 10 s is best. What is said is filled in, to correct. Kept are the words and what the model needs of
+  the sound, never the recording, in the Pi's data folder (`badlogic.voice/voices`), readable by the Pi's user only; they
+  stay when Qwen is removed. Use your own voice, or one whose owner agreed.
+- One voice speaks everything, with the accent of its recording. It is told the language it was recorded in, or the one a
+  person set where that is neither English nor German; an answer that is surely English or German is spoken as that, from
+  its first long sentence on. Qwen speaks as fast as the recording.
+- After its download Qwen is tried out for some seconds. A machine that needs more than 0.8 s for a second of speech says so,
+  and an admin can measure again (it may only have been busy) or use it anyway.
+- Speech that comes too slowly pauses between sentences or words, not within them (`voice/reserve.ts`).
 
 ### On another machine
 
@@ -129,10 +156,10 @@ Open a session, tap the microphone beside Send, and allow the microphone. Pick y
 - **Who may use voice in a session:** whoever may send to its agent (Send on the session's agent thing, as
   `SessionAccess` answers it). The room's address is refused to anyone else, and an open room closes the moment Send
   is taken back.
-- **One voice per person**, not per conversation: the voice and the pause are the person's preferences
-  (`badlogic.voice.voice`, `badlogic.voice.pause`). Each person has a voice room of their own per conversation on the
+- **One voice for the Pi**, the language, speed and pause each person's preferences (`badlogic.voice.speaking`,
+  `badlogic.voice.pause`). Each person has a voice room of their own per conversation on the
   speech service (`p2-roam-<hash of session, conversation and person>`), where they are its owner: the room says the
-  agent's answers in their voice, and their other tabs and devices join the same room, so a sentence is said once.
+  agent's answers in their language and at their speed, and their other tabs and devices join the same room, so a sentence is said once.
 - **Browsers never reach the speech service.** `WS /x/badlogic.voice/room/<session>/<conversation>` (a single-use
   address from `VoiceService.roomUrl`) is bridged on the server to the service's `/room`. The server signs in with the
   token and sets the identity headers from the request's person, never from the page. Only the room's commands pass
@@ -154,7 +181,7 @@ Open a session, tap the microphone beside Send, and allow the microphone. Pick y
 | File | What |
 | --- | --- |
 | `contract.ts` | the Speech service kind, the speech service tools, `VoiceService`, `VoiceMode`, the preferences, the routes |
-| `store.ts` | the speech service's address and token handle, and whether it runs on this machine |
+| `store.ts` | the speech service's address and token handle, whether it runs on this machine, what is downloaded, and what speaks |
 | `server-check.ts` | whether a pi-speech, new enough, answers at an address |
 | `own-process.ts`, `own-speech.ts` | the plugin's own speech server: kept running, its download followed |
 | `speech/` | the source of the plugin's own speech server, in Rust |
@@ -168,12 +195,15 @@ Open a session, tap the microphone beside Send, and allow the microphone. Pick y
 | `worker.ts` | `VoiceMode` on the session's worker, the `voice` prompt section and the agents' tools |
 | `web.tsx` | the page's registrations |
 | `voice-button.tsx` | the composer's microphone and orb, and the setup's state or an error under the composer |
-| `voice-setup.tsx` | the first tap's sheet: the licence, the download, a failure |
+| `voice-setup.tsx` | what a tap on the microphone does before voice mode is set up |
+| `downloads.tsx`, `parts.ts` | the list of downloads |
+| `models.tsx` | the Speech service's page: the model, its voices |
+| `add-voice.tsx`, `capture.ts`, `recording.ts`, `read-aloud.ts` | adding a voice for Qwen |
 | `voice-settings.tsx` | the Voice section of the person's settings |
 | `licences.ts` | where the licences are read |
 | `trouble.tsx` | why a setup failed, in a sentence, the system's words folded |
 | `speech-settings.tsx`, `speech-failure.tsx`, `autosave-row.tsx` | the Speech service's Settings part, and why it can't be used |
-| `choice.ts`, `page-fetch.ts` | a voice against the server's offer; samples and the voice log from the page |
+| `choice.ts`, `speaking.ts`, `page-fetch.ts` | what a person hears; samples, recordings and the voice log from the page |
 | `voice/` | p2's voice pipeline, ported |
 
 ## Develop

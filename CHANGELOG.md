@@ -1,3 +1,22 @@
+## [0.3.0]
+
+### Added
+
+- **Qwen**, a second speech model beside Supertonic: Qwen3-TTS 1.7B on the CPU, on fast PCs with an Intel or AMD processor
+  and on Macs with an Apple chip. It sounds warmer. It comes with two voices, Pipi (EN) and Pipi (DE).
+- **Add a voice** for Qwen: record yourself in the browser, reading a short text aloud, or choose a file. What is said in it
+  is filled in.
+- **One list of downloads**, at the first tap on the microphone and in Global's Settings → Speech service: tick speech
+  recognition, Supertonic and Qwen, and download them in one go. Later, single models are added and removed there.
+
+### Changed
+
+- **The model and the voice are the whole Pi's**, chosen in Global's Settings → Speech service. Your settings → Voice keeps
+  the language, the speed and the pause. The voice an admin had chosen for themselves becomes the Pi's.
+- Speech that comes too slowly, on a busy machine, pauses between sentences or words instead of within them. Speech that
+  comes fast starts up to 0.4 s earlier.
+- The server's log says who downloaded or removed a model.
+
 ## [0.2.1]
 
 ### Fixed

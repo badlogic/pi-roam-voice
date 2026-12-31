@@ -42,7 +42,15 @@ import {
 	thingsStore,
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
-import { LOG_PATH, SAMPLE_PATH, SAMPLE_TEXT, SpeechKind, VoiceService } from "../contract.ts";
+import {
+	LOG_PATH,
+	SAMPLE_PATH,
+	SAMPLE_TEXT,
+	SpeechKind,
+	TRANSCRIPT_PATH,
+	VOICE_PATH,
+	VoiceService,
+} from "../contract.ts";
 import { LICENCE, VoiceStore } from "../store.ts";
 import { FAKE_WAV, type FakeSpeech, fakeSpeech, OURS, READY } from "./fake-speech.ts";
 import { pluginCopy, withFakeServer } from "./plugin-copy.ts";
@@ -279,6 +287,92 @@ describe("the speech service", () => {
 	});
 });
 
+describe("Qwen", () => {
+	const post = (who: Signed, path: string, body: string | Uint8Array<ArrayBuffer>) =>
+		fetch(http(path), { method: "POST", headers: { Authorization: `Bearer ${who.token}` }, body });
+	const recording = { name: "Me", text: "What I say.", audio: Buffer.from("sound").toString("base64") };
+
+	it("are added by the admin alone, followed until they are there", async () => {
+		await as(leo, async (ctx) => {
+			const service = await ctx.get(VoiceService, {});
+			await until(service.parts, ({ qwen }) => qwen.state === "missing", within("not there yet", ctx));
+			await assert.rejects(service.download({ parts: ["qwen"] }, ctx), /needs Manage on the speech service/);
+			await assert.rejects(service.remove({ parts: ["qwen"] }, ctx), /needs Manage on the speech service/);
+		});
+		assert.equal(fake.qwen, "missing");
+		await as(anna, async (ctx) => {
+			const service = await ctx.get(VoiceService, {});
+			await service.download({ parts: ["qwen"] }, ctx);
+			await until(service.parts, ({ qwen }) => qwen.state === "downloading", within("it downloads", ctx));
+			assert.equal(service.setup.value.state, "ready", "voice mode goes on meanwhile");
+			assert.equal(service.voices.value?.qwen, null, "nobody can use them yet");
+			fake.qwen = "slow";
+			// Nobody asks: it looks again by itself.
+			await until(service.parts, ({ qwen }) => qwen.state === "slow", within("too slow", ctx));
+			assert.deepEqual([service.parts.value.qwen.factor, service.voices.value?.qwen], [1.4, null]);
+			await service.acceptQwen(ctx);
+			await until(service.voices, (voices) => voices?.qwen != null, within("they are there", ctx));
+			assert.equal(service.parts.value.qwen.state, "ready");
+		});
+	});
+
+	it("are made of a recording by the admin alone, for everyone, and speak from then on", async () => {
+		const heard = await post(anna, TRANSCRIPT_PATH, new Uint8Array(100));
+		assert.deepEqual(await heard.json(), { text: "heard 100 bytes" });
+		assert.equal((await fetch(http(VOICE_PATH), { method: "POST", body: "{}" })).status, 401);
+		for (const path of [VOICE_PATH, TRANSCRIPT_PATH])
+			assert.equal((await post(leo, path, JSON.stringify(recording))).status, 403, "who doesn't manage it");
+		assert.equal((await post(anna, VOICE_PATH, JSON.stringify({ name: "Me" }))).status, 400);
+		const silent = await post(anna, VOICE_PATH, JSON.stringify({ ...recording, audio: "" }));
+		assert.deepEqual([silent.status, await silent.json()], [400, { error: "the recording is silent" }]);
+		const made = await post(anna, VOICE_PATH, JSON.stringify(recording));
+		assert.equal(made.status, 200);
+		const { voice } = (await made.json()) as { voice: string };
+		assert.deepEqual(fake.made.get(voice), recording);
+		await as(leo, async (ctx) => {
+			const service = await ctx.get(VoiceService, {});
+			const seen = await until(service.voices, (now) => now?.qwen?.voices.length === 1, within("it", ctx));
+			assert.deepEqual(seen?.qwen?.voices, [{ id: voice, name: "Me", made: true, language: "" }]);
+			const speaker = await until(service.speaker, (now) => now?.qwen === voice, within("it speaks", ctx));
+			assert.equal(speaker?.model, "qwen");
+			await assert.rejects(service.choose({ model: "supertonic" }, ctx), /needs Manage on the speech service/);
+			await assert.rejects(service.removeVoice({ voice: voice as never }, ctx), /needs Manage/);
+		});
+		await as(anna, async (ctx) => {
+			const service = await ctx.get(VoiceService, {});
+			await service.choose({ model: "supertonic", voice: "supertonic-M1" as never }, ctx);
+			await until(service.speaker, (now) => now?.model === "supertonic", within("Supertonic again", ctx));
+			// Each model keeps its voice.
+			await service.choose({ model: "qwen" }, ctx);
+			const back = await until(service.speaker, (now) => now?.model === "qwen", within("Qwen again", ctx));
+			assert.deepEqual(back, { model: "qwen", supertonic: "supertonic-M1", qwen: voice });
+			await service.removeVoice({ voice: voice as never }, ctx);
+			assert.equal(fake.made.size, 0);
+			await until(service.voices, (now) => now?.qwen?.voices.length === 0, within("gone", ctx));
+		});
+	});
+
+	it("are removed by the admin; what was made stays for the next time", async () => {
+		await post(anna, VOICE_PATH, JSON.stringify(recording));
+		await as(anna, async (ctx) => {
+			const service = await ctx.get(VoiceService, {});
+			// Supertonic goes, Qwen stays; the other way round again.
+			await service.remove({ parts: ["supertonic"] }, ctx);
+			await until(service.parts, ({ supertonic }) => supertonic.state === "missing", within("one gone", ctx));
+			assert.deepEqual([service.configured.value, fake.qwen], [true, "ready"]);
+			await assert.rejects(service.remove({ parts: ["qwen"] }, ctx), /one speech engine stays/);
+			assert.equal(fake.qwen, "ready");
+			fake.supertonic = "ready";
+			await service.refresh(ctx);
+			await service.remove({ parts: ["qwen"] }, ctx);
+			await until(service.parts, ({ qwen }) => qwen.state === "missing", within("gone", ctx));
+			assert.equal(service.voices.value?.qwen, null);
+		});
+		assert.equal(fake.made.size, 1);
+		fake.made.clear();
+	});
+});
+
 describe("a person's voice room", () => {
 	it("bridges to the service's room as the person, the page's commands filtered, audio both ways", async () => {
 		const r = await room(anna);
@@ -352,7 +446,7 @@ describe("the speech service run on this machine", () => {
 			await ref.setOwn!({ own: true }, ctx);
 			await until(ref.own!, (own) => own, within("this machine", ctx));
 			assert.equal(ref.asked!.value, false, "its licence isn't accepted yet");
-			await (await ctx.get(VoiceService, {})).setUp(ctx);
+			await (await ctx.get(VoiceService, {})).download({ parts: ["supertonic"] }, ctx);
 			await until(ref.ownProgress!, (now) => now.phase === "ready", within("it runs", ctx));
 			assert.equal(await until(ref.own!, (own) => own, within("own", ctx)), true);
 			assert.equal(ref.asked!.value, true);
@@ -364,8 +458,8 @@ describe("the speech service run on this machine", () => {
 			const ref = await ctx.get(SpeechKind.contract, { workspace: place, thing: speech as never });
 			assert.equal(ref.setOwn, undefined, "a Viewer changes nothing");
 			assert.deepEqual([service.setup.value.state, service.manage.value, service.stored.value], ["ready", false, 0]);
-			await assert.rejects(service.setUp(ctx), /needs Manage on the speech service/);
-			await assert.rejects(service.removeModels(ctx), /needs Manage on the speech service/);
+			await assert.rejects(service.download({ parts: ["supertonic"] }, ctx), /needs Manage on the speech service/);
+			await assert.rejects(service.remove({ parts: ["supertonic"] }, ctx), /needs Manage on the speech service/);
 		});
 		await asAdmin(async (ref, ctx) => {
 			await ref.setOwn!({ own: false }, ctx);
@@ -390,7 +484,10 @@ describe("the speech service run on this machine", () => {
 	it("removes its models and the acceptance: as before the setup, also where it ran before one was asked for", async () => {
 		const setUpHere = (ctx: Ctx<PiRoamPrincipal>) =>
 			ctx.get(VoiceService, {}).then(async (service) => {
-				await service.setUp(ctx);
+				const ref = await held(ctx);
+				await ref.setOwn!({ own: true }, ctx);
+				await until(ref.own!, (own) => own, within("this machine", ctx));
+				await service.download({ parts: ["supertonic"] }, ctx);
 				await until(service.setup, ({ state }) => state === "ready", within("ready", ctx));
 				await until(service.stored, (bytes) => bytes > 0, within("its models counted", ctx));
 				return service;
@@ -403,7 +500,7 @@ describe("the speech service run on this machine", () => {
 			]);
 		await asAdmin(async (ref, ctx) => {
 			const service = await setUpHere(ctx);
-			await service.removeModels(ctx);
+			await service.remove({ parts: ["supertonic", "qwen"] }, ctx);
 			await removed(service, ctx);
 			assert.deepEqual([ref.own!.value, ref.asked!.value, ref.ownProgress!.value.phase], [true, false, "off"]);
 			await setUpHere(ctx);
@@ -416,10 +513,33 @@ describe("the speech service run on this machine", () => {
 		await asAdmin(async (ref, ctx) => {
 			const service = await ctx.get(VoiceService, {});
 			assert.deepEqual([service.setup.value.state, ref.asked!.value], ["ready", true], "it goes on");
-			await service.removeModels(ctx);
+			await service.remove({ parts: ["supertonic", "qwen"] }, ctx);
 			await removed(service, ctx);
 			assert.equal(ref.own!.value, true);
+			await assert.rejects(service.download({ parts: ["parakeet"] }, ctx), /at least one speech engine/);
+			// Qwen alone: Supertonic isn't fetched, and its licence isn't accepted.
+			await service.download({ parts: ["qwen"] }, ctx);
+			await until(service.setup, ({ state }) => state === "ready", within("ready with Qwen", ctx));
+			const alone = await until(service.parts, ({ qwen }) => qwen.state === "ready", within("Qwen", ctx));
+			assert.equal(alone.supertonic.state, "missing");
+			const licence = async () =>
+				(await (await ctx.get(VoiceStore, {})).setups.all.page({}, 1, ctx)).items[0]?.licence;
+			assert.equal(await licence(), "");
+			// One more, while it runs; then only that one.
+			await service.download({ parts: ["supertonic"] }, ctx);
+			await until(service.parts, ({ supertonic }) => supertonic.state === "ready", within("Supertonic", ctx));
+			assert.equal(await licence(), LICENCE);
+			await service.remove({ parts: ["qwen"] }, ctx);
+			await until(service.parts, ({ qwen }) => qwen.state === "missing", within("Qwen gone", ctx));
+			assert.equal(service.setup.value.state, "ready");
+			await service.remove({ parts: ["supertonic", "qwen"] }, ctx);
+			await removed(service, ctx);
+			// Asked for alone, it brings no Qwen.
 			await setUpHere(ctx);
+			assert.equal(
+				(await until(service.parts, ({ qwen }) => qwen.state !== "none", within("known", ctx))).qwen.state,
+				"missing",
+			);
 			await ref.setOwn!({ own: false }, ctx);
 			await until(ref.ownProgress!, (now) => now.phase === "off", within("it stopped", ctx));
 		});

@@ -29,10 +29,11 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { resolved } from "./choice.ts";
-import { PausePreference, VoiceMode, VoicePreference, VoiceService, type Voices } from "./contract.ts";
+import { PausePreference, type Speaker, type Speaking, VoiceMode, VoiceService, type Voices } from "./contract.ts";
 import { MicIcon, MicOffIcon } from "./icons.tsx";
 import { messages } from "./messages.ts";
 import { sendLog } from "./page-fetch.ts";
+import { useSpeaking } from "./speaking.ts";
 import { microphoneError, type VoiceChat, VoiceEngine, type VoicePhase } from "./voice/engine.ts";
 import styles from "./voice.module.css";
 import { SetupSheet, tapOf, useSetupText } from "./voice-setup.tsx";
@@ -116,7 +117,7 @@ export function VoiceButton({ where }: ComposerButtonProps) {
 }
 
 /** What the control reads of the speech service: how far it is set up, and its voices (the engine's choice). */
-const SERVICE_READ = ["voices", "setup"] as const;
+const SERVICE_READ = ["voices", "speaker", "setup"] as const;
 
 /** The conversation and the voice mode switch: nothing of their state is shown (the engine follows the view). */
 const NO_READ = [] as const;
@@ -182,10 +183,11 @@ function VoiceControl({
 	const ready = setup?.state === "ready";
 	const setupText = useSetupText()(setup);
 	const sheet = useSheet();
-	const [choice] = usePreference(VoicePreference);
+	const { speaking } = useSpeaking();
 	const [pause] = usePreference(PausePreference);
 	const voices = serviceHeld?.data.voices ?? null;
-	const engine = useVoiceEngine({ session, conversation, feed, serviceHeld, voices, choice, mode, ready });
+	const speaker = serviceHeld?.data.speaker ?? null;
+	const engine = useVoiceEngine({ session, conversation, feed, serviceHeld, voices, speaker, speaking, mode, ready });
 	const key = `${session}#${conversation}`;
 
 	// The person's pause reaches the room (again after each welcome: the engine keeps it).
@@ -324,15 +326,7 @@ function VoiceControl({
 					</Tooltip.Positioner>
 				</Tooltip.Portal>
 			</Tooltip.Root>
-			{open ? (
-				<SetupSheet
-					onClose={sheet.close}
-					onForget={forget}
-					onWait={wait}
-					refused={refused.get(key)}
-					waiting={waiting}
-				/>
-			) : null}
+			{open ? <SetupSheet onClose={sheet.close} onWait={wait} /> : null}
 		</span>
 	);
 }
@@ -348,7 +342,8 @@ type EngineInputs = {
 	readonly feed: Held<typeof AgentConversation> | undefined;
 	readonly serviceHeld: Held<typeof VoiceService, typeof SERVICE_READ> | undefined;
 	readonly voices: Voices | null;
-	readonly choice: Parameters<typeof resolved>[1];
+	readonly speaker: Speaker | null;
+	readonly speaking: Speaking;
 	readonly mode: Held<typeof VoiceMode>["can"]["send"];
 	/** The speech server can be used. */
 	readonly ready: boolean;
@@ -365,7 +360,8 @@ function useVoiceEngine({
 	feed,
 	serviceHeld,
 	voices,
-	choice,
+	speaker,
+	speaking,
 	mode,
 	ready,
 }: EngineInputs): VoiceEngine {
@@ -376,9 +372,9 @@ function useVoiceEngine({
 	const { overlap: ask } = useAction(serviceHeld);
 	const { overlap: switchRun } = useAction(mode);
 	// What the engine reads when it acts (after the commit): the latest of each.
-	const now = useRef({ feed, serviceHeld, voices, choice, run, ask, mode, switchRun });
+	const now = useRef({ feed, serviceHeld, voices, speaker, speaking, run, ask, mode, switchRun });
 	useLayoutEffect(() => {
-		now.current = { feed, serviceHeld, voices, choice, run, ask, mode, switchRun };
+		now.current = { feed, serviceHeld, voices, speaker, speaking, run, ask, mode, switchRun };
 	});
 	const engine = useMemo(
 		() =>
@@ -394,7 +390,7 @@ function useVoiceEngine({
 					},
 				},
 				() => chatOf(now.current.feed, now.current.run),
-				() => resolved(now.current.voices, now.current.choice),
+				() => resolved(now.current.voices, now.current.speaker, now.current.speaking),
 				() => {
 					changed();
 					live.changed();
@@ -440,11 +436,11 @@ function useVoiceEngine({
 	useEffect(() => engine.rebind(), [engine, feed]);
 	// The person's voice reaches the room.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the engine reads the voice through `now`.
-	useEffect(() => engine.voiceChanged(), [engine, voices, choice]);
+	useEffect(() => engine.voiceChanged(), [engine, voices, speaker, speaking]);
 	// The worker's switch follows the engine: on while it runs (set again for a new object: a worker that started
 	// again forgot it), off when it stops; its language, the voice's.
 	const running = engine.running;
-	const language = running ? resolved(voices, choice).language : undefined;
+	const language = running ? resolved(voices, speaker, speaking).language : undefined;
 	useEffect(() => {
 		if (mode === undefined) return;
 		if (!running && !wasOn.has(mode)) return;

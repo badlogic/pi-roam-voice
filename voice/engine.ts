@@ -1081,6 +1081,7 @@ export class VoiceEngine {
 		this.#rates.delete(id);
 		this.#sentences.delete(id);
 		this.#log(`sentence ${id}: ${result}`);
+		this.#playback.sentenceArrived(this.#outstanding.size > 0 || this.#unsent.length > 0);
 		if (this.#socket?.readyState === WebSocket.OPEN) this.#sendSentences();
 		this.#endStreamWhenDone();
 		this.#update();
