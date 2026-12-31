@@ -307,6 +307,20 @@ impl Mat {
             bias,
         }
     }
+    /// Unpack signed four-column interleaves for float activation kernels.
+    pub(crate) fn expand_q8(&self, p: &Pool) -> Self {
+        assert_eq!(self.prec, Prec::Q8);
+        assert!(self.rescale.is_empty());
+        let mut rows = vec![0.; self.k * self.n];
+        for (r, row) in rows.chunks_exact_mut(self.k).enumerate() {
+            let scale = self.w.scales()[r / 16].0[r % 16];
+            for (j, a) in row.iter_mut().enumerate() {
+                let q = self.w.lines()[(r / 16 * self.k + j) / 4].0[4 * (r % 16) + j % 4] as i8;
+                *a = scale * q as f32;
+            }
+        }
+        Self::pack(p, self.k, &rows, self.bias.clone(), Prec::F32)
+    }
     /// Interleave causal window construction and activation quantization. One
     /// worker-local scratch row replaces the f32 history and im2col matrices.
     #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]

@@ -243,8 +243,8 @@ pub struct Qwen {
     /// What of a voice can be made again.
     cache: PathBuf,
     faster: Faster,
-    /// The voices made ready, by id, language and whether they begin sooner, the last used last.
-    ready: Vec<((String, String, bool), Voice)>,
+    /// The voices made ready, by id, language, whether they begin sooner and their file, the last used last.
+    ready: Vec<((String, String, bool, u64), Voice)>,
 }
 
 /// How many voices stay ready, each in one language: some 40 MB each.
@@ -292,13 +292,15 @@ impl Qwen {
 
 impl Natural for Qwen {
     fn prepare(&mut self, voice: &str, language: &str) -> Result<()> {
-        let mut key = (voice.to_string(), language.to_string(), self.faster.ready());
+        let file = self.voices.file(voice)?;
+        // Its file may be another one since: a better recording.
+        let hash = std::hash::BuildHasher::hash_one(&std::hash::BuildHasherDefault::<std::hash::DefaultHasher>::default(), &file);
+        let mut key = (voice.to_string(), language.to_string(), self.faster.ready(), hash);
         if let Some(at) = self.ready.iter().position(|(known, _)| *known == key) {
             let used = self.ready.remove(at);
             self.ready.push(used);
             return Ok(());
         }
-        let file = self.voices.file(voice)?;
         let mut made = self.engine.voice_with_prebaked(&file, language, Some(&self.cache), key.2);
         if key.2 {
             if let Err(error) = &made {
@@ -319,7 +321,7 @@ impl Natural for Qwen {
 
     fn say(&mut self, voice: &str, language: &str, pieces: &[&str], heard: Duration, stop: &AtomicBool, sink: &mut dyn FnMut(usize, &[f32])) -> Result<()> {
         // Begins sooner once it is made ready for that, which takes seconds the first time (`prepare`): until then as ever.
-        let known = |ready: &[((String, String, bool), Voice)], sooner| ready.iter().position(|(key, _)| (key.0.as_str(), key.1.as_str(), key.2) == (voice, language, sooner));
+        let known = |ready: &[((String, String, bool, u64), Voice)], sooner| ready.iter().position(|(key, _)| (key.0.as_str(), key.1.as_str(), key.2) == (voice, language, sooner));
         let found = if self.faster.ready() { known(&self.ready, true).or_else(|| known(&self.ready, false)) } else { None };
         match found {
             Some(at) => {

@@ -7,7 +7,9 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
 };
-const MAGIC: &[u8] = b"QWEN-VOICE-1\0";
+// Both layouts persist decoder delay lines. Version 2 uses float inputs to
+// the two final-block pointwise convolutions (w8-20); never reuse v1 state.
+const MAGIC: &[u8] = b"QWEN-VOICE-2\0";
 pub(super) fn path(dir: &Path, json: &[u8], language: &str) -> PathBuf {
     let mut h = Sha256::new();
     h.update(MAGIC);
@@ -21,7 +23,7 @@ fn checksum(file: &Path, prebaked: bool, bytes: &[u8]) -> [u8; 32] {
     let mut sha = Sha256::new();
     if prebaked {
         // Bind the new payload to the full voice/layout key. Ordinary
-        // cache bytes and their original digest remain unchanged.
+        // voices use the payload digest alone.
         sha.update(b"QWEN-R4-CACHE-1\0");
         sha.update(file.file_stem().unwrap().as_encoded_bytes());
     }
