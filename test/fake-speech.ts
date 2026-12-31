@@ -115,7 +115,12 @@ export async function fakeSpeech(token: string): Promise<FakeSpeech> {
 		}
 		if (request.method === "GET" && request.url === "/voices") {
 			const [quick, qwen] = FAKE_VOICES.engines;
-			const voices = [...made].map(([id, { name }]) => ({ id, name, made: true, language: "" }));
+			const voices = [...made].map(([id, { name }]) => ({
+				id,
+				name,
+				made: true,
+				language: /-(de|en)$/.exec(id)?.[1] ?? "",
+			}));
 			json({ ...FAKE_VOICES, engines: [quick, { ...qwen, voices, state: told.qwen }] });
 			return;
 		}

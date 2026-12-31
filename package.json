@@ -9,7 +9,8 @@
 	"repository": "github:badlogic/pi-roam-voice",
 	"type": "module",
 	"exports": {
-		"./contract": "./contract.ts"
+		"./contract": "./contract.ts",
+		"./contract.server": "./contract.server.ts"
 	},
 	"files": [
 		"*.ts",

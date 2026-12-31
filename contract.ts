@@ -33,6 +33,8 @@ import {
 	str,
 	union,
 	viewer,
+	WorkspaceId,
+	whileFollowed,
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { messages } from "./messages.ts";
@@ -205,8 +207,24 @@ const SpeechKindV2 = SpeechKindV1.evolve((e) =>
  * token stays in Secrets). `asked`: somebody chose this machine (`setOwn`); only then it starts and
  * downloads its models: once a person accepted the voices' licence (`VoiceService`'s `setUp`).
  */
-export const SpeechKind = SpeechKindV2.evolve((e) =>
+const SpeechKindV3 = SpeechKindV2.evolve((e) =>
 	e.addState("asked", bool()).changeTick("read", { gives: ["url", "tokenSet", "own", "ownProgress", "asked"] }),
+);
+
+/**
+ * Version 4: one may also live in another place, with a model and a voice of its own, for that place and what is below it
+ * (`global`: false; a game lab's). All share Pi's one server and its downloads: where it runs is Global's alone, and
+ * refused on another. `speaker`: what was chosen for it; null: nothing, it speaks as Global's does.
+ */
+export const SpeechKind = SpeechKindV3.evolve((e) =>
+	e
+		.addState("global", bool())
+		.addState("speaker", union([Speaker, nul()]))
+		.addMethod("choose", obj({ model: union([Model, nul()]), voice: opt(VoiceId) }), nul())
+		.changeTick("read", { gives: ["url", "tokenSet", "own", "ownProgress", "asked", "global", "speaker"] })
+		.changeTick("manage", {
+			gives: ["read", "setUrl", "setToken", "tokenDrop", "setOwn", "choose"],
+		}),
 );
 
 /** The speech service's id. */
@@ -236,7 +254,7 @@ export const NO_URL = "";
  * a conversation's voice room for the calling person, who may send to the conversation's agent.
  */
 export const VoiceService = voicePlugin.remote("service", {
-	version: 8,
+	version: 9,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -252,7 +270,7 @@ export const VoiceService = voicePlugin.remote("service", {
 		/** How many bytes this machine's models take on the disk (0: none; 0 too for who may not manage it). */
 		stored: num(),
 		parts: PartStates,
-		/** What speaks, for everyone; null: nobody chose yet. */
+		/** What speaks in Global; null: nobody chose yet. */
 		speaker: union([Speaker, nul()]),
 	},
 	methods: {
@@ -271,12 +289,20 @@ export const VoiceService = voicePlugin.remote("service", {
 		/** Tries again how fast Qwen is on that machine; uses it although it was too slow. */
 		measureQwen: method(),
 		acceptQwen: method(),
-		/** Has a model speak for everyone, in `voice`, else in the one it had. For whoever may manage the speech service. */
-		choose: method(obj({ model: Model, voice: opt(VoiceId) })),
 		/** Deletes a voice made of a recording. For whoever may manage the speech service. */
 		removeVoice: method(obj({ voice: VoiceId })),
 		roomUrl: method(obj({ session: SessionId, conversation: ConversationKey }), obj({ url: str() })),
 	},
+});
+
+/** What speaks at a place: as its nearest Speech service says, else as Global's (null: nobody chose yet). */
+export const SpeakerAt = voicePlugin.remote("speaker", {
+	version: 1,
+	params: { workspace: WorkspaceId },
+	hostAddress: () => Server(),
+	admission: obj({}),
+	// Which service is nearest is told only while somebody looks.
+	state: { speaker: whileFollowed(union([Speaker, nul()])) },
 });
 
 /**

@@ -8,6 +8,7 @@ import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { Preferences } from "@earendil-works/pi-roam/v1/server/preferences";
 import { serveBridge } from "./bridge.ts";
 import { PausePreference, SPEECH_SWITCHES, SpeakingPreference, SpeechToolsKind, VoicePreference } from "./contract.ts";
+import { serveDoor } from "./door.ts";
 import { serveOwnSpeech } from "./own-speech.ts";
 import { voicePlugin } from "./plugin.ts";
 import { serveRoutes } from "./routes.ts";
@@ -22,6 +23,7 @@ export default defineFacet((host, self) => {
 	serveStore(host);
 	serveOwnSpeech(host);
 	serveSpeech(host);
+	serveDoor(host);
 	serveBridge(host);
 	serveRoutes(host);
 	self.contribute(Preferences, [VoicePreference, SpeakingPreference, PausePreference]);

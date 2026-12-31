@@ -21,8 +21,9 @@ import {
 import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { callerKey, Http, type HttpRequest, People, SessionAccess } from "@earendil-works/pi-roam/v1/server";
 import { MAX_SPEAK_TEXT, ROOM_PATH } from "./contract.ts";
+import { openRoom } from "./door.ts";
 import { voicePlugin } from "./plugin.ts";
-import { usableSpeech, withToken } from "./speech.ts";
+import { usableSpeech } from "./speech.ts";
 
 /** A browser's text commands the room takes (anything else is dropped): p2's voice protocol, the owner's. */
 const COMMANDS = new Set(["reset", "vad", "config", "speak", "cancel"]);
@@ -110,21 +111,7 @@ async function bridge(socket: import("ws").WebSocket, request: HttpRequest, ctx:
 		return;
 	}
 	const name = await personName(ctx, person);
-	const upstream = await withToken(
-		speech,
-		ctx,
-		async (token) =>
-			// Node's WebSocket (undici) takes headers beside the protocols.
-			new WebSocket(`${speech.url.replace(/^http/, "ws")}/room`, {
-				headers: {
-					Authorization: `Bearer ${token}`,
-					"X-Room": roomOf(session!, conversation!, person),
-					"X-Participant-Id": person.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) || "person",
-					"X-Participant-Name": encodeURIComponent(name.slice(0, 64)),
-					"X-Participant-Role": "owner",
-				},
-			} as unknown as string[]),
-	);
+	const upstream = await openRoom(speech, roomOf(session!, conversation!, person), { id: person, name }, ctx);
 	upstream.binaryType = "arraybuffer";
 	// Commands sent before the service answers wait for it (microphone frames are dropped: a few ms).
 	const early: string[] = [];

@@ -6,6 +6,8 @@ import { voicePlugin } from "./plugin.ts";
 export const messages = voicePlugin.messages({
 	en: {
 		speech: "Speech service",
+		asGlobal: "As in Global",
+		placeUnset: "Speech isn't set up on this Pi yet: Global's Settings, Speech service.",
 		tickRead: "Read",
 		tickManage: "Manage",
 		where: "Where it runs",
@@ -194,6 +196,8 @@ export const messages = voicePlugin.messages({
 	},
 	de: {
 		speech: "Sprachdienst",
+		asGlobal: "Wie in Global",
+		placeUnset: "Sprache ist auf diesem Pi noch nicht eingerichtet: Einstellungen von Global, Sprachdienst.",
 		tickRead: "Lesen",
 		tickManage: "Verwalten",
 		where: "Wo er läuft",

@@ -46,7 +46,7 @@ const StoredWant = obj({ speech: str(), parts: arr(str()), by: str(), at: num() 
 const StoredSpeaker = obj({ speech: str(), model: Model, supertonic: str(), qwen: str() });
 
 export const VoiceStore = voicePlugin.local("store", {
-	version: 5,
+	version: 6,
 	params: {},
 	members: {
 		speeches: queries(StoredSpeech, { one: obj({ speech: str() }), all: obj({}) }),
@@ -66,13 +66,18 @@ export const VoiceStore = voicePlugin.local("store", {
 		forget: method(obj({ speech: str() })),
 		clearSpeech: method(obj({ speech: str() })),
 		/** What speaks, for everyone. */
-		speakers: queries(StoredSpeaker, { all: obj({}) }),
+		speakers: queries(StoredSpeaker, { one: obj({ speech: str() }), all: obj({}) }),
 		/** Has `model` speak, in `voice`, else in the one it had. */
 		speak: method(obj({ speech: str(), model: Model, voice: str() })),
+		/** Has it speak as Global's does again. */
+		unspeak: method(obj({ speech: str() })),
 	},
 });
 
-/** One row per speech service. */
+/** More Speech services than a Pi has: Global's, and one per place that has its own. */
+export const MOST = 1000;
+
+/** Global's Speech service alone: the ones of other places have no address, they only choose what speaks. */
 const Speeches = voicePlugin.table("speeches", {
 	version: 1,
 	columns: { speech: str(), url: str(), token: str() },
@@ -155,13 +160,21 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					map: ({ speech, model, supertonic, qwen }) => ({ speech, model: model as Model, supertonic, qwen }),
 					reads: ["speech", "model", "supertonic", "qwen"],
 				},
-				{ all: (_args: Record<string, never>) => query(Speakers) },
+				{
+					one: ({ speech }: { speech: string }) => query(Speakers).where((row) => eq(row.speech, speech)),
+					all: (_args: Record<string, never>) => query(Speakers),
+				},
 			),
 			speak: ({ speech, model, voice }, ctx) =>
 				self.tx(async (tx) => {
 					const { supertonic, qwen } = (await tx.get(speakers, { speech })) ?? { supertonic: "", qwen: "" };
 					const next = { supertonic, qwen, ...(voice === "" ? {} : { [model]: voice }) };
 					tx.put(speakers, { speech, model, ...next });
+					return null;
+				}, ctx),
+			unspeak: ({ speech }, ctx) =>
+				self.tx(async (tx) => {
+					tx.delete(speakers, { speech });
 					return null;
 				}, ctx),
 			choose: ({ speech, here }, ctx) =>

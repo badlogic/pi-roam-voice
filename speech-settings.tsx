@@ -1,4 +1,5 @@
-// The Speech service's page in Global's Settings: which model and voice speak on this Pi (`models.tsx`), and folded below,
+// The Speech service's page. In a place's Settings: which model and voice speak there, nothing else. In Global's:
+// which model and voice speak on this Pi (`models.tsx`), and folded below,
 // where pi-speech runs: on this machine, or on another one at an address, whether its token is set with a field for a new
 // one (masked, saved on Enter or leaving it, cleared once stored: the token goes to the server once and is kept in
 // Secrets), and whether it answers, is pi-speech and new enough. Admins of Global change it (Manage); everyone else reads
@@ -18,7 +19,7 @@ import {
 import { AutosaveRow } from "./autosave-row.tsx";
 import { type OwnProgress, type SpeechKind, VoiceService } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { Licences, MODELS_READ, Models } from "./models.tsx";
+import { Licences, MODELS_READ, Models, PlaceModels } from "./models.tsx";
 import { NoteLink } from "./note-link.tsx";
 import { useFailureText } from "./speech-failure.tsx";
 import { TroubleText } from "./trouble.tsx";
@@ -31,7 +32,7 @@ const ADDRESS = /^https?:\/\/[^\s/]+(\/\S*)?$/;
 const normalizeAddress = (text: string) => text.trim().replace(/\/+$/, "");
 
 /** What the Settings part reads (Read gives it all). */
-export const SETTINGS_READ = ["url", "tokenSet", "own", "asked", "ownProgress"] as const;
+export const SETTINGS_READ = ["url", "tokenSet", "own", "asked", "ownProgress", "global", "speaker"] as const;
 
 /** What the part reads of the service: its voices and version, or why it can't be used. */
 const SETUP_READ = [...MODELS_READ, "failure"] as const;
@@ -55,10 +56,16 @@ export function SpeechSettings({ held, readOnly }: Props) {
 	const service = useHeld(VoiceService, NO_PARAMS, SETUP_READ);
 	const known = service.kind === "ready" ? service.held : undefined;
 	const why = failureText(known?.data.failure);
+	if (!held.data.global)
+		return (
+			<div className={styles.page} data-speech-settings="place">
+				{known === undefined ? null : <PlaceModels choose={manage} held={held} service={known} />}
+			</div>
+		);
 	return (
 		<div className={styles.page} data-speech-settings="">
 			{own ? null : <ErrorLine text={why} />}
-			{known === undefined ? null : <Models service={known} />}
+			{known === undefined ? null : <Models choose={manage} service={known} />}
 			<details className={styles.technical} data-speech-technical="" open={!own && why !== undefined}>
 				<summary>{t("technical")}</summary>
 				<RowList>

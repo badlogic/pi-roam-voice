@@ -13,7 +13,7 @@
 // (`VoiceMode`, on the session's worker).
 
 import { IconButton, Tooltip } from "@earendil-works/elanor-react";
-import { type Context, reportError, type SessionId } from "@earendil-works/pi-roam/v1";
+import { type Context, reportError, type SessionId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { AgentConversation } from "@earendil-works/pi-roam/v1/sessions";
 import { type Action, type Held, useAction, useHeld, useMessages, useSheet } from "@earendil-works/pi-roam/v1/web";
@@ -29,7 +29,15 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { resolved } from "./choice.ts";
-import { PausePreference, type Speaker, type Speaking, VoiceMode, VoiceService, type Voices } from "./contract.ts";
+import {
+	PausePreference,
+	type Speaker,
+	SpeakerAt,
+	type Speaking,
+	VoiceMode,
+	VoiceService,
+	type Voices,
+} from "./contract.ts";
 import { MicIcon, MicOffIcon } from "./icons.tsx";
 import { messages } from "./messages.ts";
 import { sendLog } from "./page-fetch.ts";
@@ -113,11 +121,14 @@ function stopOthers(key: string, engine: VoiceEngine): void {
 /** The composer's voice control: only in a session's conversation. */
 export function VoiceButton({ where }: ComposerButtonProps) {
 	if (where.session === undefined || where.conversation === undefined) return null;
-	return <VoiceControl conversation={where.conversation} session={where.session} />;
+	return <VoiceControl conversation={where.conversation} session={where.session} workspace={where.workspace} />;
 }
 
 /** What the control reads of the speech service: how far it is set up, and its voices (the engine's choice). */
-const SERVICE_READ = ["voices", "speaker", "setup"] as const;
+const SERVICE_READ = ["voices", "setup"] as const;
+
+/** What speaks in the conversation's place. */
+const SPEAKER_READ = ["speaker"] as const;
 
 /** The conversation and the voice mode switch: nothing of their state is shown (the engine follows the view). */
 const NO_READ = [] as const;
@@ -165,9 +176,11 @@ async function waitFor(key: string): Promise<void> {
 function VoiceControl({
 	session,
 	conversation,
+	workspace,
 }: {
 	readonly session: SessionId;
 	readonly conversation: ConversationKey;
+	readonly workspace: WorkspaceId;
 }) {
 	// What this page remembers of its conversations (a wait for voice mode, a refused microphone) shows here too.
 	useSyncExternalStore(live.subscribe, () => live.version);
@@ -186,7 +199,9 @@ function VoiceControl({
 	const { speaking } = useSpeaking();
 	const [pause] = usePreference(PausePreference);
 	const voices = serviceHeld?.data.voices ?? null;
-	const speaker = serviceHeld?.data.speaker ?? null;
+	const place = useMemo(() => ({ workspace }), [workspace]);
+	const speakerHold = useHeld(SpeakerAt, place, SPEAKER_READ);
+	const speaker = speakerHold.kind === "ready" ? speakerHold.held.data.speaker : null;
 	const engine = useVoiceEngine({ session, conversation, feed, serviceHeld, voices, speaker, speaking, mode, ready });
 	const key = `${session}#${conversation}`;
 
