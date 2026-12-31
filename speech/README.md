@@ -127,6 +127,13 @@ seconds ago the last word was. The voice plugin's page sends such a piece only a
 pauses of a second and more in real calls the model knows 42 to 57 %, the words alone 9 to 26 %; it takes 2 to 4 % of true ends for
 such pauses.
 
+**However long somebody speaks**, the same pause ends it and one `final` brings all of it. The recognizer takes some 30 s at a time, so
+after 10 s it is given what there is at each pause of 0.2 s and more that the speaker goes on after (that text was made at the pause
+already), and after 24 s without one, at the quietest moment. Measured on 2.5 to 3 minutes of a book read aloud, in German and in
+English, with pauses up to 0.5 s and with none: as many wrong words as when cut elsewhere (German 7.1 and 7.3 % against 6.7 and
+6.9 %, old spelling included; English 2.4 % against 2.4 and 2.7 %), none lost or doubled at a seam. Parakeet makes nothing at all of a
+recording now and then that begins within a sentence (none of 524 such pieces, but one test clip); the log then says so.
+
 **Coughs are no words.** A cough, a sneeze or a clearing throat often becomes "Yeah." or "Okay.". A text of up to three words is dropped
 (its `final` and `interim` are empty) when the recognizer's sureness and the detector's average together are below 1.4
 (`VOICE_LEAST_SURE`; 0: never), but never "stop". Measured on throat noises of VocalSound and FSD50K that had become short texts: 7

@@ -62,13 +62,6 @@ export type InterruptionDeps = {
  */
 export const UNFINISHED_MS = 10_000;
 
-/**
- * The room cuts speech that has gone on for 30 s at the first tenth of a second of silence: no pause it ends anything else at is
- * so short. Such a piece waits as long as a usual pause for the rest.
- */
-const SPLIT_SILENCE = 0.19;
-const SPLIT_MS = 1500;
-
 /** How long a barge-in candidate may stream before the room reports speech; past it, it was noise. */
 export const CANDIDATE_START_MS = 1500;
 
@@ -256,7 +249,7 @@ export class Interruption {
 	 * if its interim transcripts did not. Held when the next utterance already started, and up to UNFINISHED_MS when more
 	 * must come (`unfinished`; `silence`: the seconds since its last word).
 	 */
-	final(text: string, unfinished = false, silence?: number): { text: string | undefined; stopped: boolean } {
+	final(text: string, unfinished = false, silence = 0): { text: string | undefined; stopped: boolean } {
 		const utterance = this.#utterances.shift() ?? {
 			at: this.#now(),
 			candidate: false,
@@ -278,9 +271,7 @@ export class Interruption {
 			return { text: undefined, stopped: false };
 		}
 		if (words) {
-			const split = silence !== undefined && silence < SPLIT_SILENCE;
-			const wait = unfinished ? UNFINISHED_MS : split ? SPLIT_MS : undefined;
-			this.#heldUntil = wait === undefined ? undefined : this.#now() + wait - (silence ?? 0) * 1000;
+			this.#heldUntil = unfinished ? this.#now() + UNFINISHED_MS - silence * 1000 : undefined;
 			// "Stop" after a piece broken off is no part of it: he gave that up.
 			if (isStopCommand(text)) {
 				if (this.#held.length > 1) this.#deps.log("what was held is dropped: stop");

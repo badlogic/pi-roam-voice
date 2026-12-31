@@ -22,6 +22,14 @@ pub const MAX_SILENCE: f32 = 2.0;
 const STALL_MARGIN: f32 = 0.3;
 /// Windows of silence before `Event::Pause`: 0.192 s, below `MIN_SILENCE`.
 const PAUSE: usize = 6;
+/// An utterance may last as long as it likes; the recognizer takes some 30 s at a time. After `PIECE` samples it is given what
+/// there is at the next pause the speaker goes on after, and at `MOST` without one, at the quietest moment of the last
+/// `SEARCH` windows. Whether the utterance has ended has nothing to do with it.
+const PIECE: usize = 10 * RATE;
+const MOST: usize = 24 * RATE;
+const SEARCH: usize = 6 * RATE / WINDOW;
+/// Samples kept before a cut, for what hears the end of a turn.
+const KEPT: usize = 8 * RATE;
 
 #[derive(Debug, PartialEq)]
 pub enum Event {
@@ -30,6 +38,8 @@ pub enum Event {
     Pause(Vec<f32>),
     /// The speaker went on after a pause.
     Resume,
+    /// The speaker goes on, and this much of the utterance is over: its text can be made now. What follows holds the rest.
+    Piece(Vec<f32>),
     End(Vec<f32>),
 }
 
@@ -81,8 +91,12 @@ struct Current {
     /// Index of `audio`'s first sample.
     begin: usize,
     audio: Vec<f32>,
-    /// Where the finished utterance will start.
+    /// Where the finished utterance, or what is left of it, will start.
     cut: usize,
+    /// Where the utterance began.
+    first: usize,
+    /// Where the pause now going on, or the last, ends it.
+    end: usize,
 }
 
 pub struct Segmenter {
@@ -189,7 +203,19 @@ impl Segmenter {
         self.voiced.clear();
     }
 
-    /// The utterance so far, from as early as it may start; `None` outside one.
+    /// Samples of the utterance so far, those no longer kept included.
+    pub fn heard(&self) -> Option<usize> {
+        self.current.as_ref().map(|current| current.begin + current.audio.len() - current.first)
+    }
+
+    /// The utterance from its sample `from` on, or from the first that is kept; with where that is.
+    pub fn after(&self, from: usize) -> Option<(usize, &[f32])> {
+        let current = self.current.as_ref()?;
+        let from = from.max(current.begin - current.first);
+        Some((from, current.audio.get(from + current.first - current.begin..)?))
+    }
+
+    /// The utterance so far, from as early as it may start, as far as it is kept; `None` outside one.
     pub fn partial(&self) -> Option<&[f32]> {
         self.current.as_ref().map(|current| &current.audio[..])
     }
@@ -288,14 +314,38 @@ impl Segmenter {
         match self.vad.pause() {
             Some((silent, end)) if silent >= PAUSE * WINDOW && !self.paused => {
                 self.paused = true;
-                events.extend(self.ahead(self.base + end).map(Event::Pause));
+                let end = self.base + end;
+                if let Some(current) = &mut self.current {
+                    current.end = end;
+                }
+                events.extend(self.ahead(end).map(Event::Pause));
             }
             None if self.paused => {
                 self.paused = false;
-                events.push(Event::Resume);
+                let end = self.current.as_ref().filter(|current| current.end - current.cut >= PIECE).map(|current| current.end);
+                events.push(end.and_then(|end| self.split(end)).unwrap_or(Event::Resume));
+            }
+            None if self.current.as_ref().is_some_and(|current| self.fed - current.cut >= MOST) => {
+                let last = &self.voiced[self.voiced.len().saturating_sub(SEARCH)..];
+                let quietest = (0..last.len()).min_by(|a, b| last[*a].total_cmp(&last[*b])).unwrap_or(0);
+                let end = self.fed - (last.len() - quietest) * WINDOW + WINDOW / 2;
+                events.extend(self.split(end));
             }
             _ => {}
         }
+    }
+
+    /// Ends a piece of the utterance at sample `end`; the utterance goes on.
+    fn split(&mut self, end: usize) -> Option<Event> {
+        let piece = self.ahead(end)?;
+        let current = self.current.as_mut()?;
+        current.cut = end;
+        let begin = end.saturating_sub(KEPT).max(current.begin);
+        current.audio.drain(..begin - current.begin);
+        current.begin = begin;
+        self.snapshot = None; // what came before the utterance went with its first piece
+        self.vad.split(end - self.base);
+        Some(Event::Piece(piece))
     }
 
     /// The detector cut `audio` out, from its sample `start` on.
@@ -330,7 +380,7 @@ impl Segmenter {
         let begin = self.fed.saturating_sub(self.preroll + look_back).max(floor);
         // Where `extend` will have it start.
         let cut = if self.preroll == 0 { start } else { self.fed.saturating_sub(self.preroll).max(floor).min(start) };
-        self.current = Some(Current { begin, audio: self.history[begin - self.history_start..].to_vec(), cut });
+        self.current = Some(Current { begin, audio: self.history[begin - self.history_start..].to_vec(), cut, first: begin, end: begin });
         self.snapshot = Some(Snapshot { detected: self.fed, start: self.history_start, audio: self.history.clone() });
     }
 

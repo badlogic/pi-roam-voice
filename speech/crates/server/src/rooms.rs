@@ -685,7 +685,7 @@ impl Session {
                     let speaking = mic.segmenter.speaking;
                     mic.segmenter.reset();
                     mic.utterance.store(0, Ordering::SeqCst);
-                    self.finals.forget();
+                    self.finals.reset();
                     if speaking {
                         self.ended();
                     }
@@ -837,6 +837,7 @@ impl Session {
                 }
                 Event::Pause(samples) => self.finals.pause(samples),
                 Event::Resume => self.finals.forget(),
+                Event::Piece(samples) => self.finals.piece(samples),
                 Event::End(samples) => {
                     if let Some(mic) = &self.mic {
                         mic.utterance.store(0, Ordering::SeqCst);

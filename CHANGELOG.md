@@ -13,6 +13,7 @@
 - Coughs, sneezes and throat clearing are seldom sent as "Yeah." or "Okay." any more, and seldom interrupt an answer.
 - What you break off in the middle ("No, I think um", "Und dann") is no longer sent as a finished message: it waits for up to 10
   seconds of silence, and goes with what you say next.
+- You can speak for as long as you like: after 30 seconds any short breath used to send what you had said so far.
 - Whoever interrupts the agent is no longer cut off sooner than otherwise, and the microphone hears what you say right after a
   message was sent.
 

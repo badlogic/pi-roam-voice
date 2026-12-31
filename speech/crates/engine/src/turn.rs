@@ -72,6 +72,16 @@ pub struct Heard {
     slots: Vec<f32>,
 }
 
+impl Heard {
+    /// Drops from `samples` what is not needed any more; how much that was. The next call takes the rest, with more.
+    pub fn trim(&mut self, samples: &mut Vec<f32>) -> usize {
+        let old = self.taken.saturating_sub(WINDOW);
+        samples.drain(..old);
+        self.taken -= old;
+        old
+    }
+}
+
 fn blocks(model: &Model, node: &str, inputs: usize, bias: Option<Vec<f32>>) -> Result<Blocks> {
     let weights = model.dequantized(node)?;
     let outputs = weights.len() / inputs;

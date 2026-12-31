@@ -232,16 +232,4 @@ describe("a piece in the middle of something", () => {
 		wait(30_000);
 		assert.deepEqual(released, []);
 	});
-
-	it("what the room cut after 30 s of speech waits a usual pause; a finished sentence not at all", (context) => {
-		const { released, say, wait } = setup(context);
-		assert.equal(say("A long story that goes", false, 0.13), undefined);
-		wait(600);
-		assert.equal(say("on and on.", false, 0.4), "A long story that goes on and on.");
-		say("A long story.", false, 0.13);
-		wait(1500);
-		assert.deepEqual(released, [{ text: "A long story.", stopped: false }]);
-		assert.equal(say("Quick.", false, 0.21), "Quick.");
-		assert.equal(say("An older service."), "An older service.");
-	});
 });

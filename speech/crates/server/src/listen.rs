@@ -107,6 +107,15 @@ impl Finals {
     pub fn forget(&mut self) {
         self.decoder.forget();
     }
+
+    /// This much of the utterance is over, and it goes on.
+    pub fn piece(&mut self, samples: Vec<f32>) {
+        self.decoder.piece(samples);
+    }
+
+    pub fn reset(&mut self) {
+        self.decoder.reset();
+    }
 }
 
 pub async fn handle(State(app): State<Arc<App>>, Query(query): Query<HashMap<String, String>>, upgrade: WebSocketUpgrade) -> Response {
@@ -162,6 +171,7 @@ pub async fn handle(State(app): State<Arc<App>>, Query(query): Query<HashMap<Str
                     Event::Start => out.json(json!({ "type": "speech_start" })),
                     Event::Pause(samples) => finals.pause(samples),
                     Event::Resume => finals.forget(),
+                    Event::Piece(samples) => finals.piece(samples),
                     Event::End(samples) => {
                         out.json(json!({ "type": "speech_end" }));
                         finals.end(samples, endings.why(&segmenter));
@@ -183,7 +193,7 @@ fn command(text: &str, segmenter: &mut Segmenter, finals: &mut Finals, endings: 
         Some("reset") => {
             let speaking = segmenter.speaking;
             segmenter.reset();
-            finals.forget();
+            finals.reset();
             if speaking {
                 out.json(json!({ "type": "speech_end" }));
             }

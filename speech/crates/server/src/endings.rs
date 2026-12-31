@@ -33,6 +33,9 @@ const OPEN_WORD: f32 = 0.2;
 
 /// Samples of silence between two questions.
 const AGAIN: usize = 3 * WINDOW;
+/// More than `MOST_NEW` samples it has not heard yet: it begins anew with the last `NEW`. It looks back 6 s.
+const MOST_NEW: usize = 12 * RATE;
+const NEW: usize = 8 * RATE;
 
 fn enough(spoken: f32, silent: f32, sure: f32) -> bool {
     let steps = if spoken < WORD { ENOUGH_WORD } else { ENOUGH };
@@ -43,6 +46,8 @@ fn enough(spoken: f32, silent: f32, sure: f32) -> bool {
 #[derive(Default)]
 struct Hearing {
     utterance: u64,
+    /// Which sample of the utterance `samples` begins with: only the latest are kept.
+    first: usize,
     samples: Vec<f32>,
     heard: Heard,
 }
@@ -154,20 +159,30 @@ impl Endings {
         if self.asked.is_some() || self.broken || !self.speech.ends.ready() {
             return;
         }
-        let Some(audio) = segmenter.partial() else { return };
+        let Some(heard) = segmenter.heard() else { return };
         let mut hearing = self.hearing.take().filter(|hearing| hearing.utterance == segmenter.utterances).unwrap_or_else(|| {
             self.last = 0;
             Hearing { utterance: segmenter.utterances, ..Default::default() }
         });
-        if audio.len() < self.last + AGAIN {
+        if heard < self.last + AGAIN {
             self.hearing = Some(hearing);
             return;
         }
-        self.last = audio.len();
-        hearing.samples.extend_from_slice(&audio[hearing.samples.len()..]);
+        self.last = heard;
+        let next = hearing.first + hearing.samples.len();
+        // Long speech without a pause: its last seconds are all the model looks at, and all it need catch up on.
+        let from = if heard - next > MOST_NEW { heard - NEW } else { next };
+        let Some((from, audio)) = segmenter.after(from) else { return };
+        if from != next {
+            hearing = Hearing { utterance: hearing.utterance, first: from, ..Default::default() };
+        }
+        hearing.samples.extend_from_slice(audio);
         let speech = self.speech.clone();
         self.asked = Some(tokio::task::spawn_blocking(move || match speech.finished(&mut hearing.heard, &hearing.samples) {
-            Ok(sure) => Some((hearing, sure)),
+            Ok(sure) => {
+                hearing.first += hearing.heard.trim(&mut hearing.samples);
+                Some((hearing, sure))
+            }
             Err(error) => {
                 eprintln!("endings: {error:#}");
                 None
@@ -182,7 +197,7 @@ impl Endings {
         self.asked = None;
         match answer {
             Some((hearing, sure)) => {
-                let answer = Answer { utterance: hearing.utterance, samples: hearing.samples.len(), sure };
+                let answer = Answer { utterance: hearing.utterance, samples: hearing.first + hearing.samples.len(), sure };
                 self.hearing = Some(hearing);
                 answer
             }
@@ -203,7 +218,7 @@ pub struct Asked {
 
 /// Seconds of the utterance in progress after its first `samples`.
 fn since(segmenter: &Segmenter, samples: usize) -> Option<f32> {
-    Some(segmenter.partial()?.len().checked_sub(samples)? as f32 / RATE as f32)
+    Some(segmenter.heard()?.checked_sub(samples)? as f32 / RATE as f32)
 }
 
 /// How sure the model is that the speaker had finished `samples` into the utterance.

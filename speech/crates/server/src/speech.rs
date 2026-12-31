@@ -684,6 +684,8 @@ impl Speech {
 pub struct Decoder {
     speech: Arc<Speech>,
     ahead: Option<Ahead>,
+    /// The pieces of the utterance that are over: their samples' count and their texts.
+    pieces: Vec<(usize, tokio::task::JoinHandle<Result<Said>>)>,
 }
 
 struct Ahead {
@@ -698,7 +700,7 @@ struct Ahead {
 
 impl Decoder {
     pub fn new(speech: Arc<Speech>) -> Self {
-        Decoder { speech, ahead: None }
+        Decoder { speech, ahead: None, pieces: vec![] }
     }
 
     /// A pause: decodes `samples` now, in case they turn out to be the whole utterance.
@@ -737,8 +739,44 @@ impl Decoder {
         }
     }
 
-    /// The utterance ended: its text, from the decode made ahead when that has exactly these samples.
+    /// The utterance is dropped.
+    pub fn reset(&mut self) {
+        self.forget();
+        self.pieces.clear();
+    }
+
+    /// This much of the utterance is over, and it goes on.
+    pub fn piece(&mut self, samples: Vec<f32>) {
+        let length = samples.len();
+        let text = self.text(samples);
+        self.pieces.push((length, text));
+    }
+
+    /// The utterance ended: its text, of its pieces and `samples`, the rest.
     pub fn end(&mut self, samples: Vec<f32>) -> tokio::task::JoinHandle<Result<Said>> {
+        let length = samples.len();
+        let rest = self.text(samples);
+        if self.pieces.is_empty() {
+            return rest;
+        }
+        let pieces = std::mem::take(&mut self.pieces);
+        tokio::spawn(async move {
+            let mut whole = vec![];
+            let last = pieces.len();
+            for (index, (length, piece)) in pieces.into_iter().chain([(length, rest)]).enumerate() {
+                let said: Said = piece.await??;
+                // Parakeet makes nothing at all of some that begin within a sentence, NVIDIA's own arithmetic as well.
+                if said.text.is_empty() && index < last {
+                    eprintln!("turn: piece {} of {}, {:.0} s, gave no text", index + 1, last + 1, length as f32 / crate::segmenter::RATE as f32);
+                }
+                whole.push(said);
+            }
+            Ok(joined(&whole))
+        })
+    }
+
+    /// The text of `samples`, from the decode made ahead when that has exactly these.
+    fn text(&mut self, samples: Vec<f32>) -> tokio::task::JoinHandle<Result<Said>> {
         let speech = self.speech.clone();
         // One still waiting for its turn is dropped: finals have turns of their own.
         let same = self.ahead.as_ref().is_some_and(|ahead| ahead.started.load(Ordering::SeqCst) && *ahead.samples == samples);
@@ -754,6 +792,27 @@ impl Drop for Decoder {
     fn drop(&mut self) {
         self.forget();
     }
+}
+
+/// One text of an utterance's pieces. The recognizer ends each with a full stop, which goes where the next goes on in the
+/// middle of a sentence.
+fn joined(pieces: &[Said]) -> Said {
+    let mut whole = Said { least: 1.0, ..Default::default() };
+    let mut words = 0.0;
+    for piece in pieces.iter().filter(|piece| !piece.text.is_empty()) {
+        if piece.text.starts_with(char::is_lowercase) && whole.text.ends_with('.') {
+            whole.text.pop();
+        }
+        if !whole.text.is_empty() {
+            whole.text.push(' ');
+        }
+        whole.text.push_str(&piece.text);
+        let count = piece.text.split_whitespace().count() as f32;
+        whole.sure += piece.sure * count;
+        words += count;
+        whole.least = whole.least.min(piece.least);
+    }
+    Said { sure: if words > 0.0 { whole.sure / words } else { 0.0 }, ..whole }
 }
 
 /// Samples of the pause between sentences.
@@ -782,5 +841,19 @@ fn give_back() {
     // SAFETY: takes no pointers and may run at any time.
     unsafe {
         libc::malloc_trim(0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn joins_pieces_into_one_text() {
+        let said = |text: &str, sure| Said { text: text.into(), sure, least: sure };
+        let whole = joined(&[said("I looked at it.", 0.9), said("and it works.", 0.6), said("", 0.0), said("Good.", 0.8)]);
+        assert_eq!(whole.text, "I looked at it and it works. Good.");
+        assert!((whole.sure - (0.9 * 4.0 + 0.6 * 3.0 + 0.8) / 8.0).abs() < 1e-6 && whole.least == 0.6);
+        assert_eq!(joined(&[said("", 0.0), said("", 0.0)]).text, "");
     }
 }
