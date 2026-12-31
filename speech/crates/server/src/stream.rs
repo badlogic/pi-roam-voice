@@ -25,7 +25,7 @@ type Queued = Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>;
 pub async fn handle(State(app): State<Arc<App>>, upgrade: WebSocketUpgrade) -> Response {
     upgrade.max_message_size(64 * 1024).on_upgrade(move |socket| async move {
         let speech = app.speech.clone();
-        let _user = speech.connect();
+        let _user = speech.connect(false);
         let out = Out::new(Bounds::NONE);
         let mut messages = socket::run(socket, out.clone());
         let queued: Queued = Arc::default();

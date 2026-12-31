@@ -143,7 +143,7 @@ Every request needs `Authorization: Bearer $VOICE_TOKEN`, but `GET /health`.
 | `POST /speak` | `{"text", "voice"?, "engine"?, "speed"?, "language"?}` to `audio/wav`, mono, 44.1 kHz (`qwen`: 24 kHz); `speed` 0.5 to 2 (1.05); at most 2000 characters |
 | `WS /speak/stream` | the same requests in order, streamed while they are made; can be cancelled |
 | `WS /listen[?silence=][&turn=1][&fixed=]` | 16 kHz mono PCM16 in; `speech_start`, `speech_end`, `final` out |
-| `WS /room[?silence=][&turn=1][&fixed=]` | a voice room: one owner whose speech everyone hears, microphones relayed, interim texts |
+| `WS /room[?silence=][&turn=1][&fixed=][&quiet=1]` | a voice room: one owner whose speech everyone hears, microphones relayed, interim texts; `quiet`: nothing will be said, so nothing that speaks is loaded |
 | `GET /models` | `{"state": "missing" \| "downloading" \| "ready" \| "failed", "done", "total", "error", "parts"}`, bytes; `parts`: the same for `parakeet`, `supertonic` and `qwen`, the first two of which are the whole. Qwen's `state` is also `checking` (tried out), `slow` or `unsupported`, its `speed` `{"factor", "first"}`: seconds of computing for a second of speech, and to the first sound |
 | `POST /models/download` | `{"parts"}?` (`parakeet` and `supertonic` without): starts their download (`202`, then as `GET /models`) |
 | `DELETE /models/supertonic`, `DELETE /models/qwen` | deletes one; the voices made stay |

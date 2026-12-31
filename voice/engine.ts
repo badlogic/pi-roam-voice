@@ -226,6 +226,8 @@ export class VoiceEngine {
 	readonly #producer: () => boolean;
 	readonly #sendLog: ((batch: LogBatch) => Promise<void>) | undefined;
 	#running = false;
+	/** Answers are read aloud (voice mode); else it only listens (dictation). */
+	#speaks = true;
 	#micStream: MediaStream | undefined;
 	/** Whether the microphone runs with the browser's echo canceller (off while the output is headphones). */
 	#echoCancellation = true;
@@ -251,7 +253,8 @@ export class VoiceEngine {
 		state: () => {
 			const chat = this.#chat();
 			return {
-				busy: this.#busy,
+				// Dictated words never stop the run by themselves: they reach the agent as typed ones do.
+				busy: this.#busy && this.#speaks,
 				speaking: this.#speaking(),
 				echoing: this.#speaking() || Date.now() - this.#spokeAt < ECHO_TAIL_MS,
 				chatMode: chat?.chatMode ?? false,
@@ -424,7 +427,43 @@ export class VoiceEngine {
 
 	/** The room's voice changed (the owner's choice): the room is told. */
 	voiceChanged(): void {
-		if (this.#producer()) this.#sendConfig();
+		if (this.#reads()) this.#sendConfig();
+	}
+
+	/** Whether answers are read aloud: voice mode, or else dictation. */
+	get speaks(): boolean {
+		return this.#speaks;
+	}
+
+	/**
+	 * Voice mode or dictation, also while it runs: the microphone and the room stay, so nothing said meanwhile is lost.
+	 * Call from a user gesture (the audio's playback).
+	 */
+	setSpeaks(speaks: boolean): void {
+		if (speaks === this.#speaks) return;
+		if (this.#running) this.#log(speaks ? "voice mode" : "dictation");
+		if (this.#running && !speaks) {
+			this.#muteCurrent("dictation");
+			this.#playback.close();
+			this.audioBlocked = false;
+			this.#clearError();
+		}
+		this.#speaks = speaks;
+		if (!this.#running) return;
+		if (speaks) {
+			// What was answered until now stays unread.
+			this.#baseline = undefined;
+			const view = this.#currentView();
+			if (view) this.#prime(view, "at voice mode");
+			this.#playback.unlock();
+			this.#sendConfig();
+		}
+		this.#update();
+	}
+
+	/** Whether this browser has the answers read aloud. */
+	#reads(): boolean {
+		return this.#speaks && this.#producer();
 	}
 
 	get running(): boolean {
@@ -504,7 +543,7 @@ export class VoiceEngine {
 			// echo cancellation leave the agent's speech in the microphone (the output opens outside the call's audio
 			// mode). Still within the tap's activation where the permission was given before: unlocked now; else the
 			// audio waits for the next tap (`audioBlocked`).
-			this.#playback.unlock();
+			if (this.#speaks) this.#playback.unlock();
 			this.#log(`local STT started: browserRate=${micAudioContext.sampleRate} ${this.#describe(micAudioContext)}`);
 			// A suspended microphone context stops the microphone (its processor no longer runs).
 			micAudioContext.onstatechange = () => {
@@ -765,7 +804,9 @@ export class VoiceEngine {
 	}
 
 	#open(address: string): void {
-		const socket = new WebSocket(`${location.origin.replace(/^http/, "ws")}${address}`);
+		// Dictation needs no speech model (`bridge.ts`).
+		const quiet = this.#speaks ? "" : `${address.includes("?") ? "&" : "?"}quiet=1`;
+		const socket = new WebSocket(`${location.origin.replace(/^http/, "ws")}${address}${quiet}`);
 		socket.binaryType = "arraybuffer";
 		this.#socket = socket;
 		socket.onopen = () => {
@@ -859,7 +900,7 @@ export class VoiceEngine {
 			this.#members.clear();
 			for (const member of event.members) this.#members.set(member.id, member);
 			this.#sendEnds();
-			if (this.#producer()) this.#sendConfig();
+			if (this.#reads()) this.#sendConfig();
 			if (this.#resuming) {
 				this.#resuming = false;
 				this.#onView(this.#currentView());
@@ -942,7 +983,8 @@ export class VoiceEngine {
 		if (message.interrupts) this.#muteCurrent("new message");
 		// Talking to Pi interrupts, as in a conversation: a busy run is stopped before the first such message (unless
 		// its words stopped it already), so it is answered now. Work handed to a doer subagent keeps going.
-		this.#transcripts.push(message.text, message.interrupts && !stopped);
+		// Dictated words don't: they reach the agent at its next step, as typed ones do.
+		this.#transcripts.push(message.text, message.interrupts && !stopped && this.#speaks);
 	}
 
 	#hear(text: string): void {
@@ -1034,7 +1076,7 @@ export class VoiceEngine {
 		this.#working = (live?.tools ?? []).some((slot) => slot.result === undefined);
 		// Only answers that start after voice mode did are read, and only by the owner's browser (the room says them).
 		if (!this.#baseline) this.#prime(view, "on the first view");
-		if (!this.#producer() || this.#resuming) {
+		if (!this.#reads() || this.#resuming) {
 			this.#update();
 			return;
 		}
@@ -1167,7 +1209,8 @@ export class VoiceEngine {
 	}
 
 	#onSpeechStart({ id, voice, sampleRate }: { id: string; voice: string; sampleRate: number }): void {
-		if (this.#isSilenced(id)) return;
+		// Dictating, what the person's other tab has read aloud isn't heard here.
+		if (!this.#speaks || this.#isSilenced(id)) return;
 		this.#expect(id);
 		this.#rates.set(id, sampleRate);
 		this.saying = this.#sentences.get(id) ?? this.saying;
@@ -1377,7 +1420,7 @@ export class VoiceEngine {
 							? "preparing"
 							: this.#talking.size > 0
 								? "talking"
-								: this.#busy
+								: this.#busy && this.#speaks
 									? this.#working
 										? "working"
 										: "thinking"

@@ -1,4 +1,4 @@
-// The microphone, drawn here (Pi Roam's icon set has none): plain and struck through, in the text's colour, sized as
+// The microphone and the waveform, drawn here (Pi Roam's icon set has none): the microphone plain and struck through, in the text's colour, sized as
 // the kit's icons (1.25em).
 
 /** A microphone. */
@@ -9,6 +9,24 @@ export function MicIcon() {
 /** A microphone struck through: muted. */
 export function MicOffIcon() {
 	return <Mic muted />;
+}
+
+/** A waveform: talking with each other. */
+export function WaveIcon() {
+	return (
+		<svg
+			aria-hidden="true"
+			fill="none"
+			height="1.25em"
+			stroke="currentColor"
+			strokeLinecap="round"
+			strokeWidth="2"
+			viewBox="0 0 24 24"
+			width="1.25em"
+		>
+			<path d="M4 10.5v3M8 7.5v9M12 4v16M16 7.5v9M20 10.5v3" />
+		</svg>
+	);
 }
 
 function Mic({ muted }: { readonly muted: boolean }) {

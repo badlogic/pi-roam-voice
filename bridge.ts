@@ -112,7 +112,8 @@ async function bridge(socket: import("ws").WebSocket, request: HttpRequest, ctx:
 		return;
 	}
 	const name = await personName(ctx, person);
-	const upstream = await openRoom(speech, roomOf(session!, conversation!, person), { id: person, name }, ctx);
+	const quiet = request.query.get("quiet") === "1";
+	const upstream = await openRoom(speech, roomOf(session!, conversation!, person), { id: person, name }, ctx, quiet);
 	upstream.binaryType = "arraybuffer";
 	// Commands sent before the service answers wait for it (microphone frames are dropped: a few ms).
 	const early: string[] = [];

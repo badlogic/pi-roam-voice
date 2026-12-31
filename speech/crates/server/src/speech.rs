@@ -503,8 +503,8 @@ impl Speech {
         Ok(self.hears_ends.get(|| timed("what hears the end of a turn", || speech_engine::load_ends(&self.ends.dir)))?.finished(heard, samples))
     }
 
-    /// Notes a connection and loads the models for it.
-    pub fn connect(self: &Arc<Self>) -> User {
+    /// Notes a connection and loads the models for it; one that only `hears` needs none to speak.
+    pub fn connect(self: &Arc<Self>, hears: bool) -> User {
         self.users.fetch_add(1, Ordering::SeqCst);
         self.touch();
         if self.models.ready() {
@@ -514,6 +514,9 @@ impl Speech {
                     eprintln!("speech: {error:#}");
                 }
             });
+            if hears {
+                return User(self.clone());
+            }
             let speech = self.clone();
             // The one that spoke last stays: whoever connected may well want it. One in use is there.
             let (Some(mut quick), Some(mut slow)) = (self.quicks.idle(), self.slows.idle()) else { return User(self.clone()) };

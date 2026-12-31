@@ -1,4 +1,6 @@
-// Voice mode in a session's composer, beside Send: a microphone for whoever may send to the conversation's agent, while
+// Voice mode and dictation in a session's composer, beside Send, for whoever may send to the conversation's agent: a
+// waveform (voice mode: talking with each other) and a microphone (dictation: each utterance is sent the same, nothing is
+// read aloud, and the agent answers as ever). A tap on one while the other runs goes over to it without a break. While
 // the speech server can be used, or can be set up on this machine (`voice-setup.tsx`: the first tap asks, then it
 // downloads, then voice mode starts by itself). A tap turns voice mode on (the microphone's permission, the audio
 // unlocked in that tap); on, it is an orb showing what voice mode does (listening, hearing you, the agent working,
@@ -39,7 +41,7 @@ import {
 	VoiceService,
 	type Voices,
 } from "./contract.ts";
-import { MicIcon, MicOffIcon } from "./icons.tsx";
+import { MicIcon, MicOffIcon, WaveIcon } from "./icons.tsx";
 import { KeptVoices } from "./kept.ts";
 import { messages } from "./messages.ts";
 import { sendLog } from "./page-fetch.ts";
@@ -139,7 +141,7 @@ const NO_READ = [] as const;
 const NO_PARAMS = {};
 
 /**
- * The conversations whose voice mode is on in this page (`session#conversation`): leaving one suspends it (the
+ * The conversations whose voice mode or dictation is on in this page (`session#conversation`): leaving one suspends it (the
  * microphone, the room and the audio let go), coming back starts it again, also after the plugin or the page was loaded
  * anew. Only a tap turning it off forgets it.
  */
@@ -158,11 +160,11 @@ export function forgetAll(): void {
 const SETUP = "voice-setup";
 
 /**
- * Has voice mode start in conversation `key` once it is ready. The browser asks for the microphone now, in the tap,
+ * Has voice mode (`speaks`) or dictation start in conversation `key` once it is ready. The browser asks for the microphone now, in the tap,
  * rather than minutes later out of nowhere; a refusal is said at once and takes the wait back.
  */
-async function waitFor(key: string): Promise<void> {
-	remembered.add(key);
+async function waitFor(key: string, speaks: boolean): Promise<void> {
+	remembered.set(key, speaks);
 	refused.delete(key);
 	live.changed();
 	try {
@@ -252,21 +254,30 @@ function VoiceControl({
 		if (ready && open) sheet.close();
 	}, [ready, open, sheet]);
 
-	const waiting = remembered.has(key) && !on;
-	const tap = on ? "toggle" : tapOf(setup?.state, waiting);
-	if (serviceHeld === undefined || tap === "none" || feed?.can.send === undefined) return null;
-	const wait = () => {
-		if (!remembered.has(key)) void waitFor(key);
+	const wanted = remembered.speaks(key);
+	const tapFor = (speaks: boolean) => (on ? "toggle" : tapOf(setup?.state, wanted === speaks));
+	if (serviceHeld === undefined || tapFor(true) === "none" || feed?.can.send === undefined) return null;
+	const wait = (speaks: boolean) => {
+		if (wanted === undefined) return void waitFor(key, speaks);
+		remembered.set(key, speaks);
+		live.changed();
 	};
 	const forget = () => {
 		remembered.delete(key);
 		live.changed();
 	};
-	const press = () => {
+	const press = (speaks: boolean) => {
+		const tap = tapFor(speaks);
+		// The other one while one runs: over to it, without a break.
+		if (on && engine.speaks !== speaks) {
+			remembered.set(key, speaks);
+			return engine.setSpeaks(speaks);
+		}
+		engine.setSpeaks(speaks);
 		if (tap === "toggle") return toggle();
 		if (tap === "forget") return forget();
 		refused.delete(key);
-		if (tap !== "ask") wait();
+		if (tap !== "ask") wait(speaks);
 		if (tap !== "wait-quietly") sheet.open(SETUP);
 	};
 	const toggle = () => {
@@ -277,7 +288,7 @@ function VoiceControl({
 			remembered.delete(key);
 			engine.stop();
 		} else {
-			remembered.add(key);
+			remembered.set(key, engine.speaks);
 			refused.delete(key);
 			stopOthers(key, engine);
 			void engine.start();
@@ -287,16 +298,67 @@ function VoiceControl({
 	const state = engine.waiting > 0 ? t("waiting", engine.waiting) : t(phaseKey(phase));
 	const error = engine.error;
 	const title = error === undefined ? state : `${state}: ${error}`;
-	const off = setupText ?? t("voiceOn");
-	const label = !on
-		? error === undefined
-			? off
-			: `${t("error")}: ${error}. ${t("voiceOn")}`
-		: engine.audioBlocked
-			? t("unblock")
-			: engine.reading
-				? `${title}. ${t("stopSpeaking")}`
-				: `${title}. ${t("voiceOff")}`;
+	/** The microphone (dictation) or the waveform (voice mode); the one that runs is the orb. */
+	const button = (speaks: boolean) => {
+		// The one that runs, or was tapped last: the setup and an error show on it.
+		const chosen = engine.speaks === speaks;
+		const active = on && chosen;
+		const start = t(speaks ? "voiceOn" : "dictateOn");
+		const end = t(speaks ? "voiceOff" : "dictateOff");
+		const failed = chosen && error !== undefined;
+		const off = (chosen && !on ? setupText : undefined) ?? start;
+		const label = !active
+			? failed && !on
+				? `${t("error")}: ${error}. ${start}`
+				: off
+			: engine.audioBlocked
+				? t("unblock")
+				: engine.reading
+					? `${title}. ${t("stopSpeaking")}`
+					: `${title}. ${end}`;
+		const going = chosen && !on && (setup?.state === "downloading" || setup?.state === "starting");
+		const dot = chosen && (failed || phase === "error" || (!on && setup?.state === "failed"));
+		return (
+			<Tooltip.Root>
+				<Tooltip.Trigger
+					render={
+						<IconButton
+							aria-label={label}
+							aria-pressed={active}
+							className={styles.button}
+							data-voice-button={active ? "on" : "off"}
+							data-voice-kind={speaks ? "voice" : "dictate"}
+							density="default"
+							hierarchy="tertiary"
+							onClick={() => press(speaks)}
+						/>
+					}
+				>
+					{active ? (
+						<span className={styles.orb} data-phase={phase} ref={orb} />
+					) : speaks ? (
+						<WaveIcon />
+					) : (
+						<MicIcon />
+					)}
+					{going ? (
+						<span
+							aria-hidden
+							className={styles.ring}
+							data-state={setup.state}
+							style={{ "--percent": setup.percent } as CSSProperties}
+						/>
+					) : null}
+					{dot ? <span aria-hidden className={styles.dot} /> : null}
+				</Tooltip.Trigger>
+				<Tooltip.Portal>
+					<Tooltip.Positioner side="top">
+						<Tooltip.Popup>{active || failed ? title : off}</Tooltip.Popup>
+					</Tooltip.Positioner>
+				</Tooltip.Portal>
+			</Tooltip.Root>
+		);
+	};
 	return (
 		<span className={styles.control} data-voice={on ? phase : ready ? "off" : setup?.state}>
 			{on ? (
@@ -309,43 +371,13 @@ function VoiceControl({
 					hierarchy="tertiary"
 					onClick={() => engine.setMuted(!engine.muted)}
 				>
-					{engine.muted ? <MicOffIcon /> : <MicIcon />}
+					{/* Struck through either way: the plain microphone beside it is dictation. */}
+					<MicOffIcon />
 				</IconButton>
 			) : null}
-			<Tooltip.Root>
-				<Tooltip.Trigger
-					render={
-						<IconButton
-							aria-label={label}
-							aria-pressed={on}
-							className={styles.button}
-							data-voice-button={on ? "on" : "off"}
-							density="default"
-							hierarchy="tertiary"
-							onClick={press}
-						/>
-					}
-				>
-					{on ? <span className={styles.orb} data-phase={phase} ref={orb} /> : <MicIcon />}
-					{on || (setup?.state !== "downloading" && setup?.state !== "starting") ? null : (
-						<span
-							aria-hidden
-							className={styles.ring}
-							data-state={setup.state}
-							style={{ "--percent": setup.percent } as CSSProperties}
-						/>
-					)}
-					{error === undefined && phase !== "error" && (on || setup?.state !== "failed") ? null : (
-						<span aria-hidden className={styles.dot} />
-					)}
-				</Tooltip.Trigger>
-				<Tooltip.Portal>
-					<Tooltip.Positioner side="top">
-						<Tooltip.Popup>{on ? title : error === undefined ? off : title}</Tooltip.Popup>
-					</Tooltip.Positioner>
-				</Tooltip.Portal>
-			</Tooltip.Root>
-			{open ? <SetupSheet onClose={sheet.close} onWait={wait} /> : null}
+			{button(false)}
+			{button(true)}
+			{open ? <SetupSheet onClose={sheet.close} onWait={() => wait(engine.speaks)} /> : null}
 		</span>
 	);
 }
@@ -449,7 +481,9 @@ function useVoiceEngine({
 		const start = () => {
 			if (document.hidden || !remembered.has(key) || engine.running || engine.phase === "error") return;
 			// One microphone per conversation in the page: a second composer of it (another pane) starts none.
-			if (!othersRunning(key, engine)) void engine.start(remembered.get(key)?.left);
+			if (othersRunning(key, engine)) return;
+			engine.setSpeaks(remembered.speaks(key) ?? true);
+			void engine.start(remembered.left(key));
 		};
 		const starting = setTimeout(start);
 		document.addEventListener("visibilitychange", start);
@@ -465,7 +499,8 @@ function useVoiceEngine({
 	useEffect(() => engine.voiceChanged(), [engine, voices, speaker, speaking]);
 	// The worker's switch follows the engine: on while it runs (set again for a new object: a worker that started
 	// again forgot it), off when it stops; its language, the voice's.
-	const running = engine.running;
+	// Dictation leaves the agent as it is: only voice mode asks for spoken answers.
+	const running = engine.running && engine.speaks;
 	const language = running ? resolved(voices, speaker, speaking).language : undefined;
 	useEffect(() => {
 		if (mode === undefined) return;

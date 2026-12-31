@@ -593,9 +593,10 @@ pub async fn handle(State(app): State<Arc<App>>, Query(query): Query<HashMap<Str
         talking: AtomicBool::new(false),
     });
     let room_id = room_id.to_string();
+    let quiet = query.get("quiet").is_some_and(|quiet| quiet == "1");
     // Larger than any allowed frame, so a frame too large gets its answer; above that the socket closes with 1009.
     upgrade.max_message_size(4 * MAX_FRAME).max_frame_size(4 * MAX_FRAME).on_upgrade(move |socket| async move {
-        let _user = app.speech.connect();
+        let _user = app.speech.connect(quiet);
         let out = connection.out.clone();
         let mut messages = socket::run(socket, out.clone());
         let Some(room) = hub.join(&app.speech, &room_id, &connection) else {

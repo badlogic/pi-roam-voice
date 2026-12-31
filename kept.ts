@@ -1,14 +1,11 @@
-// The conversations whose voice mode is on in this tab, and how each was left: in the tab's own storage, so that voice mode
+// The conversations whose voice mode or dictation is on in this tab, and how each was left: in the tab's own storage, so that voice mode
 // goes on by itself after the plugin was replaced under the page and after the page was loaded again. Only turning it off
 // forgets it; so does closing the tab.
 
 import type { Left } from "./voice/engine.ts";
 
-/** What the voice is used for: a conversation read aloud. */
-export type VoiceUse = "talk";
-
-/** One conversation's: how it is used, and how its engine was left. */
-export type Kept = { readonly use: VoiceUse; readonly left?: Left | undefined };
+/** One conversation's: whether answers are read aloud (voice mode) or not (dictation), and how its engine was left. */
+type Kept = { readonly speaks: boolean; readonly left?: Left | undefined };
 
 const STORAGE = "badlogic.voice.on";
 
@@ -39,19 +36,27 @@ export class KeptVoices {
 		return this.#read().has(key);
 	}
 
-	get(key: string): Kept | undefined {
-		return this.#read().get(key);
+	/** Whether answers are read aloud there; undefined: nothing is on. */
+	speaks(key: string): boolean | undefined {
+		return this.#read().get(key)?.speaks;
 	}
 
-	add(key: string, kept: Kept = { use: "talk" }): void {
-		this.#read().set(key, kept);
+	/** How its engine was left. */
+	left(key: string): Left | undefined {
+		return this.#read().get(key)?.left;
+	}
+
+	set(key: string, speaks: boolean): void {
+		this.#read().set(key, { speaks });
 		this.#write();
 	}
 
 	/** Notes how the engine of `key` was left, while it is on. */
 	leave(key: string, left: Left): void {
-		const kept = this.get(key);
-		if (kept !== undefined) this.add(key, { ...kept, left });
+		const kept = this.#read().get(key);
+		if (kept === undefined) return;
+		this.#read().set(key, { ...kept, left });
+		this.#write();
 	}
 
 	delete(key: string): void {

@@ -152,19 +152,20 @@ async function speechAt(workspace: WorkspaceId, ctx: Ctx, from: "" | "here" = ""
 	return nearest && idOf(SpeechKind, nearest);
 }
 
-/** The server's `/room`, as `person`, the room's owner. */
+/** The server's `/room`, as `person`, the room's owner; `quiet`: nothing will be said there, so no speech model is loaded. */
 export function openRoom(
 	speech: SpeechAddress,
 	room: string,
 	person: Pick<RoomPerson, "id" | "name">,
 	ctx: Ctx,
+	quiet = false,
 ): Promise<WebSocket> {
 	return withToken(
 		speech,
 		ctx,
 		async (token) =>
 			// Node's WebSocket (undici) takes headers beside the protocols.
-			new WebSocket(`${speech.url.replace(/^http/, "ws")}/room`, {
+			new WebSocket(`${speech.url.replace(/^http/, "ws")}/room${quiet ? "?quiet=1" : ""}`, {
 				headers: {
 					Authorization: `Bearer ${token}`,
 					"X-Room": room,

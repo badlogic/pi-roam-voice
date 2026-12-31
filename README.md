@@ -7,8 +7,11 @@ voice mode is on, the conversation's prompt asks for short spoken answers.
 
 ## For people
 
-- **Turn it on:** tap the microphone beside Send in a session. The first time, the browser asks for the microphone.
-  The microphone becomes an orb: listening (breathing), hearing you (green), the agent working (spinning amber),
+- **Dictate:** tap the microphone beside Send in a session. Each pause sends what you said as your message; nothing is read
+  aloud, and the agent answers in writing as ever. While it works, a message reaches it at its next step, as a typed one
+  does; "stop" stops it.
+- **Voice mode:** tap the waveform. A tap on one of the two while the other runs goes over to it without a break; a tap on the
+  one that runs ends it. The first time, the browser asks for the microphone. The icon becomes an orb: listening (breathing), hearing you (green), the agent working (spinning amber),
   preparing speech (faint violet), speaking (violet). It pulses with the sound. Nothing shows under the composer while
   voice mode works; an error shows there in plain words until it is fixed.
 - **Talk.** Each pause sends what you said as your message. Talk over an answer to stop it; say "stop" (or "be

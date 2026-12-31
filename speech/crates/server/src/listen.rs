@@ -123,7 +123,7 @@ pub async fn handle(State(app): State<Arc<App>>, Query(query): Query<HashMap<Str
     }
     let mut segmenter = app.speech.segmenter(silence);
     upgrade.max_message_size(1 << 20).on_upgrade(move |socket| async move {
-        let _user = app.speech.connect();
+        let _user = app.speech.connect(false);
         let out = Out::new(Bounds::NONE);
         let mut messages = socket::run(socket, out.clone());
         let mut finals = Finals::new(app.speech.clone(), out.clone());
