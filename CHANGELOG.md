@@ -9,7 +9,8 @@
 
 ### Changed
 
-- When two people listen at once, their answers take turns sentence by sentence, and whoever hears nothing yet comes first.
+- When two people listen to Qwen at once, their answers take turns sentence by sentence, and whoever hears nothing yet comes
+  first. Supertonic doesn't wait for Qwen.
 - Supertonic and Qwen stay loaded together while both are in use; before, each change loaded the other one again.
 - The server's log says who deleted a voice.
 

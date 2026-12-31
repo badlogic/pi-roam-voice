@@ -1,4 +1,4 @@
-//! Turns to speak: one utterance at a time, and of those waiting the one whose listeners run out of sound first. Someone who
+//! Turns to speak with an engine: one utterance at a time, and of those waiting the one whose listeners run out of sound first. Someone who
 //! hears nothing yet comes before someone with seconds in hand; whoever waits comes ahead of all who ask later, so nobody
 //! waits forever.
 
@@ -79,6 +79,14 @@ impl<T> Turns<T> {
         }
     }
 
+    /// The turn, if nobody has it or waits for it.
+    pub fn idle(self: &Arc<Self>) -> Option<Turn<T>> {
+        let mut line = self.line();
+        let held = if line.waiting.is_empty() { line.held.take()? } else { return None };
+        drop(line);
+        Some(Turn { turns: self.clone(), held: Some(held) })
+    }
+
     /// `turn` on a thread that may block.
     pub fn blocking(self: &Arc<Self>, due: Instant) -> Turn<T> {
         let waiter = self.enter(due);
@@ -133,7 +141,9 @@ mod tests {
         tokio::task::yield_now().await;
         gone.abort();
         let _ = gone.await;
+        assert!(turns.idle().is_none());
         drop(now);
+        assert!(turns.idle().is_none(), "others wait");
         late.await.unwrap();
         soon.await.unwrap();
         assert_eq!(*turns.turn(Instant::now()).await, ["first", "hears nothing yet", "has nine seconds"]);

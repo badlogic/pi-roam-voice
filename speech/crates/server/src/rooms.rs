@@ -253,7 +253,7 @@ impl Inner {
         }
     }
 
-    /// Takes what to say next. `begins`: how long Qwen takes to its first sound; `shared`: another room speaks too, so
+    /// Takes what to say next. `begins`: how long Qwen takes to its first sound; `shared`: another room speaks with it too, so
     /// each says one sentence, then lets the other.
     fn next(&mut self, begins: Duration, shared: bool) -> Next {
         let Some(first) = self.pending.front() else { return Next::Rest };
@@ -683,9 +683,7 @@ impl Session {
                     Ok(message) => {
                         inner.broadcast(&message, None);
                         self.speech.want(&self.room.id, &inner.voice);
-                        if matches!(inner.voice, Voice::Natural(_)) {
-                            self.speech.prepare(inner.voice.clone(), inner.language);
-                        }
+                        self.speech.prepare(&inner.voice, inner.language);
                     }
                     Err(message) => {
                         drop(inner);

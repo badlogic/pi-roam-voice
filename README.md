@@ -98,8 +98,9 @@ Pi's.
 | where | everywhere | processors with AVX2, Apple chips |
 
 - Only the one that speaks is in memory; both (2.3 GB) while rooms use both.
-- Two who listen at once take turns, sentence by sentence; who hears nothing yet comes first. On 4 fast cores Qwen keeps
-  up with two: 69 s of speech for two rooms took 35 s, the first sound 0.4 to 2.2 s, with pauses of 0.3 to 1.1 s in all.
+- Two who listen to Qwen at once take turns, sentence by sentence; who hears nothing yet comes first. 4 fast cores keep up
+  with two: 69 s of speech for two rooms took about 35 s, without a pause, the first sound after 0.4 to 2.2 s. Supertonic
+  never waits for Qwen.
 - **Add a voice** for Qwen: **Record**, reading a short text aloud, or **Choose a file** the browser can play (WAV, MP3,
   M4A), 5 to 30 s; about 10 s is best. What is said is filled in, to correct. Kept are the words and what the model needs of
   the sound, never the recording, in the Pi's data folder (`badlogic.voice/voices`), readable by the Pi's user only; they
