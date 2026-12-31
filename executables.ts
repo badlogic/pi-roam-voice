@@ -4,34 +4,34 @@
 
 import type { Download } from "./own-process.ts";
 
-/** The `release` branch's commit they are in (v0.2.0, from 73ac44f1bdf9a855eb6e578b295ac4129e87b6ff). */
-const COMMIT = "528bc0edfc2f59181224c3976e2149689a624104";
+/** The `release` branch's commit they are in (v0.3.0, from 3cde5c61515c7531ff62564ed9aa4a8c28c6a76e). */
+const COMMIT = "4870f0da240867389c75d41199d724e07afa17cf";
 
 /** Their length and sha256, by their name (`executableName`). */
 const FILES: Readonly<Record<string, Omit<Download, "url">>> = {
 	"pi-speech-darwin-arm64": {
-		size: 5_247_520,
-		sha256: "74b76deab37b8144e058fdeac2f3c0d4088d5a81a1b843e7ee05f8658fcbeaf3",
+		size: 7_795_968,
+		sha256: "2e5ad17fb23c00e6ae9d9ff9fba003376b2788fb70b44d50ab5d5710e48b628b",
 	},
 	"pi-speech-darwin-x64": {
-		size: 5_649_344,
-		sha256: "42b932b269301e540fd4b324c54265a5ee6c5a632e4d939b41e26fc0f0647480",
+		size: 9_053_136,
+		sha256: "58e374891e5501bb297b5169cf018222585c25750b4224e332a46b16b7a50e78",
 	},
 	"pi-speech-linux-arm64": {
-		size: 5_379_536,
-		sha256: "6c3f47b2f9faaf23b97d2e3728584dd264298d4d5747456c1c23720108fc9f30",
+		size: 7_869_968,
+		sha256: "642a936774fd908316d8a21fe2aa04d42859122f26d92b07a5d76455a075cd16",
 	},
 	"pi-speech-linux-x64": {
-		size: 6_113_256,
-		sha256: "8f564fcf2f401bce6719d6d41fbcc6d463c518d79bfba6803264ad5d2e57cbfd",
+		size: 10_025_032,
+		sha256: "a41229f196fdde76c04d75d58d0c3d2d38ddeafd22b88551bc6fd4bf0061e103",
 	},
 	"pi-speech-windows-arm64.exe": {
-		size: 5_718_528,
-		sha256: "5b9f9a9c8c0506c61b5864a38eccfb22b2c2d464c8e1b1bfa904d239d936177e",
+		size: 8_557_056,
+		sha256: "98b1ef4f3a673d47a263c7dcdcda57114b15872f47cb3385bf15f41cba15d2b8",
 	},
 	"pi-speech-windows-x64.exe": {
-		size: 6_457_856,
-		sha256: "1c7adb445f56168467bfe8304900a56eacf7942e08e79b4cf06f583fa91537ef",
+		size: 10_637_312,
+		sha256: "51f41a0030f43110d5033bdf7a30e6507330cfec9a0a275ce2b4182ee103d623",
 	},
 };
 
