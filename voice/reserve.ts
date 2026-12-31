@@ -5,8 +5,15 @@
 //
 // Pure: the caller says the time and how long what it scheduled still plays, and schedules what `take` gives.
 
-/** Seconds there before it starts, while it comes fast. */
+/** Seconds there before it starts, while nothing is known of how evenly speech comes; with this speed seen, `SURE`. */
 const START = 0.4;
+const SURE = 0.2;
+const SURE_SPEED = 2.5;
+/** The least and the most it waits for once it is known. */
+const LEAST = 0.12;
+const LONGEST = 0.8;
+/** So many answers back it counts how late speech came. */
+const ANSWERS = 5;
 /** Seconds there before it goes on after it ran dry: the first time, by how much it grows, and the most. */
 const FIRST = 1;
 const GROWS = 1.8;
@@ -27,8 +34,36 @@ const WAITS = 0.6;
 /** A place to stop in what is held: after how many samples, and whether a sentence ends there. */
 type Border = { readonly at: number; readonly sentence: boolean };
 
+/**
+ * How late the speech of the last answers came: for each, the seconds that would have had to be there at its start for it
+ * never to run dry (0: each piece came before the one ahead of it was over).
+ */
+export class Lateness {
+	readonly #late: { seconds: number }[] = [];
+
+	/** Another answer begins: what is noted of it. */
+	begin(): { seconds: number } {
+		const mine = { seconds: 0 };
+		this.#late.push(mine);
+		if (this.#late.length > ANSWERS + 1) this.#late.shift();
+		return mine;
+	}
+
+	/** Seconds to have before `mine` starts; nothing known: undefined. */
+	start(mine: { seconds: number } | undefined): number | undefined {
+		const before = this.#late.filter((each) => each !== mine);
+		if (before.length === 0) return undefined;
+		const most = Math.max(...before.map(({ seconds }) => seconds));
+		return Math.min(LONGEST, LEAST + 1.3 * most);
+	}
+}
+
 export class Reserve {
 	readonly rate: number;
+	readonly #lateness: Lateness;
+	#mine: { seconds: number } | undefined;
+	/** Since when speech comes without the server having been done, and how much of it came. */
+	#since: { readonly at: number; seconds: number } | undefined;
 	#chunks: Float32Array[] = [];
 	#held = 0;
 	#borders: Border[] = [];
@@ -49,8 +84,16 @@ export class Reserve {
 	/** How often it ran dry. */
 	dry = 0;
 
-	constructor(rate: number) {
+	constructor(rate: number, lateness = new Lateness()) {
 		this.rate = rate;
+		this.#lateness = lateness;
+	}
+
+	/** Seconds that are there before it starts. */
+	get start(): number {
+		const known = this.#lateness.start(this.#mine);
+		if (known !== undefined) return known;
+		return this.#arrivals >= 2 && (this.#speed ?? 0) >= SURE_SPEED ? SURE : START;
 	}
 
 	/** Seconds held back. */
@@ -75,6 +118,10 @@ export class Reserve {
 			}
 		}
 		this.#last = { at: now };
+		this.#mine ??= this.#lateness.begin();
+		this.#since ??= { at: now, seconds: 0 };
+		this.#mine.seconds = Math.max(this.#mine.seconds, now - this.#since.at - this.#since.seconds);
+		this.#since.seconds += samples.length / this.rate;
 		this.#listen(samples);
 		this.#chunks.push(samples);
 		this.#held += samples.length;
@@ -124,7 +171,11 @@ export class Reserve {
 	 */
 	take(left: number, more: boolean): Float32Array<ArrayBuffer> | undefined {
 		if (this.#held === 0) return undefined;
-		if (!more) return this.#give(this.#held, true);
+		if (!more) {
+			// What comes next is another sentence, when the agent has it: no lateness of the speech.
+			this.#since = undefined;
+			return this.#give(this.#held, true);
+		}
 		if (this.#started && left <= 0 && !this.#stopped) {
 			this.#stopped = true;
 			this.dry++;
@@ -134,7 +185,7 @@ export class Reserve {
 		}
 		if (this.#flows()) {
 			const playing = this.#started && !this.#stopped;
-			return playing || this.held >= START ? this.#give(this.#held, false) : undefined;
+			return playing || this.held >= this.start ? this.#give(this.#held, false) : undefined;
 		}
 		if (this.#started && !this.#stopped) {
 			// It still plays: at the last moment, on to a border.

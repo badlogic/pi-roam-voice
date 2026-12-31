@@ -11,7 +11,7 @@ import { BargeInDetector, Pcm16kResampler } from "../voice/barge-in.ts";
 import { CANDIDATE_START_MS, Interruption, type InterruptionState, isEcho, meaningful } from "../voice/interruption.ts";
 import { bargeInPhase } from "../voice/policy.ts";
 import { parseRoomFrame } from "../voice/protocol.ts";
-import { Reserve } from "../voice/reserve.ts";
+import { Lateness, Reserve } from "../voice/reserve.ts";
 import { isStopCommand, SpeechChunker, speakable } from "../voice/speech-text.ts";
 import { PendingTranscripts, type TranscriptTarget } from "../voice/transcripts.ts";
 
@@ -509,8 +509,8 @@ describe("speech that comes too slowly", () => {
 		);
 
 	/** Plays `samples` that arrive in 80 ms pieces, `speed(t)` seconds of speech in a second: when what was heard. */
-	function listen(samples: Float32Array, speed: (at: number) => number) {
-		const reserve = new Reserve(RATE);
+	function listen(samples: Float32Array, speed: (at: number) => number, lateness = new Lateness()) {
+		const reserve = new Reserve(RATE, lateness);
 		const played: { from: number; start: number; count: number }[] = [];
 		let [now, arrived, given, until] = [0, 0, 0, 0];
 		let next = 0;
@@ -545,6 +545,19 @@ describe("speech that comes too slowly", () => {
 		const heard = listen(speech(60), () => 2.5);
 		assert.deepEqual(heard.pauses, []);
 		assert.ok(heard.first < 0.2, String(heard.first));
+	});
+
+	it("starts sooner once speech came evenly, and later again after it came late", () => {
+		const page = new Lateness();
+		const [first, second] = [listen(speech(20), () => 4, page), listen(speech(20), () => 4, page)];
+		assert.ok(second.first <= 0.03 && second.first < first.first, `${first.first} ${second.first}`);
+		// A machine busy for a moment: 0.8 s without a piece, early in the answer.
+		const late = listen(speech(20), (at) => (at > 0.09 && at < 0.2 ? 0.1 : 4), page);
+		assert.ok(late.pauses.length === 1, JSON.stringify(late.pauses));
+		const after = listen(speech(20), (at) => (at > 0.09 && at < 0.2 ? 0.1 : 4), page);
+		assert.deepEqual(after.pauses, [], "now it has that much in hand");
+		for (let n = 0; n < 6; n++) listen(speech(20), () => 4, page);
+		assert.ok(listen(speech(20), () => 4, page).first <= 0.03, "forgotten after some even answers");
 	});
 
 	it("pauses seldom and only between words where it comes a little too slowly", () => {

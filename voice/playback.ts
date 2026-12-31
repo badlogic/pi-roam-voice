@@ -13,7 +13,7 @@
 // reference is one bus that hears both Pi and the people (pibot's tap moved from the stream to that bus), so voices
 // from the speaker are not taken for yours.
 
-import { Reserve } from "./reserve.ts";
+import { Lateness, Reserve } from "./reserve.ts";
 
 /** How far ahead a person's audio is scheduled when its stream starts: room relay jitter. */
 const humanPrebufferSeconds = 0.15;
@@ -64,6 +64,8 @@ export class SpeechPlayback {
 	#audioContext: AudioContext | undefined;
 	#ttsGeneration = 0;
 	#activePcmStream: ActivePcmStream | undefined;
+	/** How late speech came lately: how much of it is there before the next answer starts. */
+	readonly #lateness = new Lateness();
 	/** What plays into the barge-in reference (Pi and people); created with the context. */
 	#reference: AudioNode | undefined;
 	/** People's audio: their bus, and when each one's next chunk starts (on the context's clock). */
@@ -239,7 +241,7 @@ export class SpeechPlayback {
 			nodes: [highpass, lowpass, presence, compressor, output, analyser],
 			cleanup: this.#startFaceAmpLoop(analyser),
 			lastChunkWallTime: undefined,
-			reserve: new Reserve(sampleRate),
+			reserve: new Reserve(sampleRate, this.#lateness),
 			tick: undefined,
 			settled: false,
 			chunks: 0,
@@ -262,7 +264,7 @@ export class SpeechPlayback {
 			// Another voice's engine: what came before goes first.
 			stream.settled = true;
 			this.#schedule(stream);
-			stream.reserve = new Reserve(rate);
+			stream.reserve = new Reserve(rate, this.#lateness);
 		}
 		// More audio after the end was asked for: the stream goes on (the next sentence arrived in time).
 		stream.doneRequested = false;
