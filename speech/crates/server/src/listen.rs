@@ -5,7 +5,6 @@ use crate::api::{number, refuse, App};
 use crate::segmenter::{Event, Segmenter, MAX_SILENCE, MIN_SILENCE, RATE};
 use crate::socket::{self, Bounds, Out};
 use crate::speech::{Decoder, Speech, NOT_READY};
-use crate::cues::unfinished;
 use crate::endings::{Asked, Endings, Turn};
 use axum::extract::ws::{Message, WebSocketUpgrade};
 use axum::extract::{Query, State};
@@ -77,8 +76,9 @@ impl Finals {
                         let why = turn.line(&said, noise);
                         eprintln!("turn: {why}");
                         let text = if noise { "" } else { &*said.text };
-                        let mut message = json!({ "type": "final", "text": text, "ms": started.elapsed().as_millis() as u64, "why": why });
-                        if turn.smart && unfinished(text) {
+                        let silence = rounded(turn.shape.silent);
+                        let mut message = json!({ "type": "final", "text": text, "ms": started.elapsed().as_millis() as u64, "why": why, "silence": silence });
+                        if turn.open(text) {
                             message["unfinished"] = true.into();
                         }
                         out.json(message);

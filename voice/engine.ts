@@ -973,7 +973,7 @@ export class VoiceEngine {
 			this.#log(`final: ${text.length} chars, decoded in ${event.ms} ms${event.why ? `; ${event.why}` : ""}`);
 			// Words, or nothing: noise and the agent's own speech heard back are never sent; a final the next utterance
 			// already follows waits for it (interruption.ts).
-			const message = this.#interruption.final(text, event.unfinished);
+			const message = this.#interruption.final(text, event.unfinished, event.silence);
 			if (message.text) this.#deliver(message.text, message.stopped);
 		}
 		this.#update();

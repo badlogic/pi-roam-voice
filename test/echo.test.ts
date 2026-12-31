@@ -174,8 +174,8 @@ describe("a piece whose words want more", () => {
 		context.mock.timers.enable({ apis: ["setTimeout"] });
 		const { interruption, released } = setup();
 		interruption.speechStart();
-		assert.equal(interruption.final("But", true).text, undefined);
-		context.mock.timers.tick(UNFINISHED_MS - 100);
+		assert.equal(interruption.final("But", true, 2.25).text, undefined);
+		context.mock.timers.tick(UNFINISHED_MS - 2250 - 100);
 		interruption.speechStart();
 		context.mock.timers.tick(10_000);
 		assert.deepEqual(released, [], "the rest is being said");
@@ -188,9 +188,13 @@ describe("a piece whose words want more", () => {
 		context.mock.timers.enable({ apis: ["setTimeout"] });
 		const { interruption, released } = setup();
 		interruption.speechStart();
-		interruption.final("Und dann", true);
-		context.mock.timers.tick(UNFINISHED_MS + 1);
+		interruption.final("Und dann", true, 1.06);
+		context.mock.timers.tick(UNFINISHED_MS - 1060 - 1);
+		assert.deepEqual(released, [], "5 s of silence in all");
+		context.mock.timers.tick(2);
 		assert.deepEqual(released, [{ text: "Und dann", stopped: false }]);
+		interruption.speechStart();
+		assert.equal(interruption.final("Stop.", true, 1).text, "Stop.", "never held");
 		interruption.speechStart();
 		interruption.final("I want the", true);
 		interruption.speechStart();

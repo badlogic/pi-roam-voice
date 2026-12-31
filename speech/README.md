@@ -119,7 +119,13 @@ does: 7.1 % of the pauses against 4.7 %.
 The model was made for 14 languages, of which the recognizer knows German, English, Spanish, French, Italian, Dutch and Portuguese.
 
 **The words have a say** while `turn` is on: after "and", "the", "Und dann" (`cues.rs`, German and English) it waits the longest pause,
-whatever the model hears, and the `final` says `unfinished: true`, so that a client can wait for the rest.
+whatever the model hears.
+
+**In the middle of something.** An utterance that a pause ended, with `turn` or without, has `unfinished: true` in its `final` when
+the model was less than 0.3 sure that it was finished (0.2 for a word alone), or when its words end open. `silence` says how many
+seconds ago the last word was. The voice plugin's page sends such a piece only after 5 s of silence in all, or with what follows. Of
+pauses of a second and more in real calls the model knows 42 to 57 %, the words alone 9 to 26 %; it takes 2 to 4 % of true ends for
+such pauses.
 
 **Coughs are no words.** A cough, a sneeze or a clearing throat often becomes "Yeah." or "Okay.". A text of up to three words is dropped
 (its `final` and `interim` are empty) when the recognizer's sureness and the detector's average together are below 1.4

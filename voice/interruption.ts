@@ -17,7 +17,7 @@
 //   decode takes a moment; the service also splits speech at 30 s). So the state is kept per utterance, in order: a
 //   final belongs to the oldest open one, interim transcripts to the newest. A final whose next utterance has already
 //   started is held and sent joined with it: one dictation is one message, never stopping the run of its own first
-//   half. So is one whose words want more, for a moment (UNFINISHED_MS).
+//   half. So is one in the middle of something, for a while (UNFINISHED_MS).
 //
 // A service without interim transcripts interrupts at the final (after the utterance), by the same rule.
 import { isStopCommand } from "./speech-text.ts";
@@ -57,10 +57,10 @@ export type InterruptionDeps = {
 };
 
 /**
- * How long a piece whose words want more ("But", "Und dann", the room says so) waits for the rest before it goes alone. The
- * room has waited the longest pause by then.
+ * After a piece in the middle of something (it sounds so, or ends as "But" and "Und dann" do: the room says it) so much silence
+ * since its last word sends it alone; what follows sooner goes with it. Mario's choice (31 December 2026).
  */
-export const UNFINISHED_MS = 2500;
+export const UNFINISHED_MS = 5000;
 
 /** How long a barge-in candidate may stream before the room reports speech; past it, it was noise. */
 export const CANDIDATE_START_MS = 1500;
@@ -244,10 +244,10 @@ export class Interruption {
 	/**
 	 * The oldest open utterance's final transcript. `text`: what to send now, if anything (words, not the agent's own
 	 * heard back; with the finals held for it); `stopped`: whether those utterances stopped the run. It interrupts first
-	 * if its interim transcripts did not. Held when the next utterance already started, and for a moment when its words
-	 * want more (`unfinished`).
+	 * if its interim transcripts did not. Held when the next utterance already started, and up to UNFINISHED_MS when more
+	 * must come (`unfinished`; `silence`: the seconds since its last word).
 	 */
-	final(text: string, unfinished = false): { text: string | undefined; stopped: boolean } {
+	final(text: string, unfinished = false, silence = 0): { text: string | undefined; stopped: boolean } {
 		const utterance = this.#utterances.shift() ?? {
 			at: this.#now(),
 			candidate: false,
@@ -268,13 +268,14 @@ export class Interruption {
 			if (words) this.#deps.log("final held: the next utterance already started");
 			return { text: undefined, stopped: false };
 		}
-		if (words && unfinished) {
-			this.#deps.log("final held: its words want more");
+		if (words && unfinished && !isStopCommand(text)) {
+			const left = Math.max(0, UNFINISHED_MS - silence * 1000);
+			this.#deps.log(`final held for ${(left / 1000).toFixed(1)} s: more must come`);
 			clearTimeout(this.#heldTimer);
 			this.#heldTimer = setTimeout(() => {
 				const { text: alone, stopped } = this.#release();
 				if (alone !== undefined) this.#deps.release({ text: alone, stopped });
-			}, UNFINISHED_MS);
+			}, left);
 			return { text: undefined, stopped: false };
 		}
 		return this.#release();

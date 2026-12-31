@@ -51,8 +51,8 @@ export type RoomEvent =
 	| { type: "talking"; participant: string; on: boolean }
 	| { type: "speech_start" }
 	| { type: "speech_end" }
-	/** `why`: why it ended and how it sounded, for the log; `unfinished`: its words want more. */
-	| { type: "final"; text: string; ms: number; why?: string; unfinished?: boolean }
+	/** `why`: why it ended and how it sounded, for the log; `unfinished`: more must come; `silence`: seconds since its last word. */
+	| { type: "final"; text: string; ms: number; why?: string; unfinished?: boolean; silence?: number }
 	/** The utterance in progress so far, decoded (never after its final). */
 	| { type: "interim"; text: string; ms: number }
 	| { type: "error"; code: string; message: string; id?: string };

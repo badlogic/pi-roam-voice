@@ -478,6 +478,11 @@ impl Speech {
     /// Somebody's utterances are to end when they sound finished: has the model there and loaded.
     pub fn want_ends(self: &Arc<Self>) {
         self.ends.download();
+        self.load_ends();
+    }
+
+    /// Has it loaded, if it is there.
+    pub fn load_ends(self: &Arc<Self>) {
         if self.ends.ready() {
             let speech = self.clone();
             tokio::task::spawn_blocking(move || {
