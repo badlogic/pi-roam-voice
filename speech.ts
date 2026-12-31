@@ -16,12 +16,15 @@ import {
 	nul,
 	PI_WORKSPACE,
 	type PiRoamPrincipal,
+	type Reference,
+	type Self,
 	type SessionId,
 	str,
 	type ThingId,
 	ThingsList,
 	union,
 	until,
+	type Watchable,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import {
@@ -36,6 +39,7 @@ import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import {
 	ENGINE,
+	type Ends,
 	type OwnProgress,
 	PartStates,
 	QWEN,
@@ -297,6 +301,14 @@ export async function transcriptOf(speech: SpeechAddress, audio: Uint8Array, ctx
 	return String(((await reply.json()) as { text?: unknown }).text ?? "");
 }
 
+/** What ends an utterance on this Pi, live. */
+export function endsNow(
+	self: Pick<Self, "liveQuery" | "derive">,
+	store: Reference<typeof VoiceStore>,
+): Watchable<Ends> {
+	return self.derive([self.liveQuery(store.endings.all, {}, { first: 1 })], ([{ rows }]) => rows[0]?.ends ?? "pause");
+}
+
 /** What speaks for `speech`, from the rows of all: its own choice, else Global's (`pi`). */
 export function speakerOf(
 	rows: readonly (Speaker & { readonly speech: string })[],
@@ -482,6 +494,7 @@ export function serveSpeech(host: FacetHost<PiRoamPrincipal>): void {
 				speaker: self.derive([speakers, addresses], ([{ rows }, { rows: at }]) =>
 					speakerOf(rows, at[0]?.speech ?? "", ""),
 				),
+				ends: endsNow(self, store),
 				parts: self.derive([state.parts, manage], ([now, may]) => (may ? now : withoutProblems(now))),
 				download: async ({ parts }, ctx) => {
 					const speech = await managedBy(ctx);
@@ -592,6 +605,12 @@ export function serveSpeech(host: FacetHost<PiRoamPrincipal>): void {
 					else await store.unspeak({ speech: thing }, ctx);
 					return null;
 				},
+				ends: () => endsNow(self, store),
+				setEnds: async ({ ends }, ctx) => {
+					inGlobal();
+					await store.end({ speech: thing, ends }, ctx);
+					return null;
+				},
 				url: () => self.derive([row], ([{ rows }]) => rows[0]?.url ?? ""),
 				tokenSet: () => self.derive([row], ([{ rows }]) => (rows[0]?.token ?? "") !== ""),
 				own: () =>
@@ -630,7 +649,7 @@ export function serveSpeech(host: FacetHost<PiRoamPrincipal>): void {
 			};
 		},
 		// Older holders bind: later versions only added members.
-		accepts: { 1: {}, 2: {}, 3: {} },
+		accepts: { 1: {}, 2: {}, 3: {}, 4: {} },
 		making: async ({ thing, workspace }, ctx) => {
 			// One in another place only chooses what speaks there.
 			if (workspace !== (await (await ctx.get(Things, {})).pi({}, ctx))) return;

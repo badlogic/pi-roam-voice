@@ -4,7 +4,8 @@
 /** What the page sends the room as text (p2's voice protocol; the lab's bridge drops anything else). */
 export type RoomCommand =
 	| { type: "reset" }
-	| { type: "vad"; silence: number }
+	/** What ends an utterance: `silence` seconds; with `turn`, that it sounds finished, `longest` at most. */
+	| { type: "vad"; silence: number; turn: boolean; longest: number }
 	| { type: "config"; voice?: string; speed?: number; language?: string }
 	| { type: "speak"; id: string; text: string }
 	| { type: "cancel"; id?: string };
@@ -35,7 +36,7 @@ export type RoomEvent =
 	| { type: "config"; voice: string; speed: number | null; language?: string }
 	| { type: "speak_ack"; id: string; duplicate: boolean }
 	/** This connection's pause was set (from its next utterance on). */
-	| { type: "vad"; silence: number }
+	| { type: "vad"; silence: number; turn?: boolean }
 	| { type: "tts_start"; id: string; voice: string; sampleRate: number; language?: string }
 	| { type: "tts_done"; id: string; cancelled: boolean }
 	| { type: "tts_error"; id: string; code: string; message: string }

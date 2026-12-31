@@ -30,6 +30,7 @@ import {
 } from "react";
 import { resolved } from "./choice.ts";
 import {
+	LongestPreference,
 	PausePreference,
 	type Speaker,
 	SpeakerAt,
@@ -125,7 +126,7 @@ export function VoiceButton({ where }: ComposerButtonProps) {
 }
 
 /** What the control reads of the speech service: how far it is set up, and its voices (the engine's choice). */
-const SERVICE_READ = ["voices", "setup"] as const;
+const SERVICE_READ = ["voices", "setup", "ends"] as const;
 
 /** What speaks in the conversation's place. */
 const SPEAKER_READ = ["speaker"] as const;
@@ -198,6 +199,8 @@ function VoiceControl({
 	const sheet = useSheet();
 	const { speaking } = useSpeaking();
 	const [pause] = usePreference(PausePreference);
+	const [longest] = usePreference(LongestPreference);
+	const smart = serviceHeld?.data.ends === "smart";
 	const voices = serviceHeld?.data.voices ?? null;
 	const place = useMemo(() => ({ workspace }), [workspace]);
 	const speakerHold = useHeld(SpeakerAt, place, SPEAKER_READ);
@@ -205,8 +208,8 @@ function VoiceControl({
 	const engine = useVoiceEngine({ session, conversation, feed, serviceHeld, voices, speaker, speaking, mode, ready });
 	const key = `${session}#${conversation}`;
 
-	// The person's pause reaches the room (again after each welcome: the engine keeps it).
-	useEffect(() => engine.setPause(pause), [engine, pause]);
+	// What ends an utterance reaches the room (again after each welcome: the engine keeps it).
+	useEffect(() => engine.setEnds({ silence: pause, turn: smart, longest }), [engine, pause, smart, longest]);
 
 	// The orb follows the sound frame by frame, outside React.
 	const orb = useRef<HTMLSpanElement>(null);

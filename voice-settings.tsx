@@ -1,19 +1,19 @@
 // The Voice section of the person's own settings (`?modal=pi.chrome.me/voice`): the language spoken to them, how fast, and
-// the pause before what they said is sent, in every conversation and on every browser (preferences). What speaks, the model
+// the pause before what they said is sent (where the Pi hears when they have finished: the longest one), in every conversation and on every browser (preferences). What speaks, the model
 // and its voice, is the whole Pi's (`models.tsx`).
 
 import { Stack, Text } from "@earendil-works/elanor-react";
 import { ErrorLine, PickRow, RowList, useAction, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
-import { languagesOf, modelOf, offerOf, PAUSES, resolved, SPEEDS } from "./choice.ts";
-import { PausePreference, type Speaking, VoiceService } from "./contract.ts";
+import { LONGEST, languagesOf, modelOf, offerOf, PAUSES, resolved, SPEEDS } from "./choice.ts";
+import { LongestPreference, PausePreference, type Speaking, VoiceService } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { playSample } from "./page-fetch.ts";
 import { useSpeaking } from "./speaking.ts";
 import { useFailureText } from "./speech-failure.tsx";
 
 /** What the section reads of the speech service. */
-const SERVICE_READ = ["voices", "failure", "speaker"] as const;
+const SERVICE_READ = ["voices", "failure", "speaker", "ends"] as const;
 
 /** The service's one object. */
 const NO_PARAMS = {};
@@ -23,11 +23,14 @@ export function VoiceSection() {
 	const failureText = useFailureText();
 	const service = useHeld(VoiceService, NO_PARAMS, SERVICE_READ);
 	const { speaking, set } = useSpeaking();
-	const [pause, setPause] = usePreference(PausePreference);
+	const fixed = usePreference(PausePreference);
+	const longest = usePreference(LongestPreference);
 	const action = useAction();
 	if (service.kind === "loading") return null;
 	if (service.kind !== "ready") return <ErrorLine text={service.kind === "failed" ? service.error : service.why} />;
-	const { voices, failure, speaker } = service.held.data;
+	const { voices, failure, speaker, ends } = service.held.data;
+	const smart = ends === "smart";
+	const [pause, setPause] = smart ? longest : fixed;
 	const why = failureText(failure);
 	const model = modelOf(voices, speaker);
 	const languages = languagesOf(offerOf(voices, model));
@@ -66,9 +69,9 @@ export function VoiceSection() {
 				)}
 				<PickRow
 					data={{ "data-voice-pause": String(pause) }}
-					label={t("pause")}
+					label={t(smart ? "longest" : "pause")}
 					onPick={(next) => void action.overlap((ctx) => setPause(Number(next), ctx))}
-					options={withOwn(PAUSES, pause).map((value) => ({
+					options={withOwn(smart ? LONGEST : PAUSES, pause).map((value) => ({
 						value: String(value),
 						label: t("seconds", value.toFixed(1)),
 					}))}

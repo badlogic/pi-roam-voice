@@ -19,6 +19,7 @@ import { useEffect, useState } from "react";
 import { AddVoice } from "./add-voice.tsx";
 import { adopted, languagesOf, modelOf, offerOf, resolved, voiceOf } from "./choice.ts";
 import {
+	type Ends,
 	type Model,
 	PARTS,
 	type Part,
@@ -121,6 +122,40 @@ export function PlaceModels({
 					speaking={speaking}
 				/>
 			)}
+		</div>
+	);
+}
+
+/** What ends an utterance, for the whole Pi. */
+export function EndRows({ ends, choose }: { readonly ends: Ends; readonly choose: Choose }) {
+	const { t } = useMessages(messages);
+	const action = useAction(choose);
+	const all = [
+		{ id: "pause", name: t("endsPause"), line: t("endsPauseLine") },
+		{ id: "smart", name: t("endsSmart"), line: t("endsSmartLine") },
+	] as const;
+	return (
+		<div className={styles.list} data-voice-ends={ends}>
+			<h3 className={styles.group}>{t("ends")}</h3>
+			{all.map(({ id, name, line }) => (
+				<div className={styles.item} data-voice-end={id} key={id}>
+					{/* biome-ignore lint/a11y/noLabelWithoutControl: the radio inside is the kit's. */}
+					<label className={styles.itemMain}>
+						<Choice
+							chosen={ends === id}
+							disabled={choose === undefined}
+							label={name}
+							name="ends"
+							onChoose={() => void action.overlap(async (ctx) => choose?.setEnds({ ends: id }, ctx))}
+						/>
+						<span className={styles.itemWords}>
+							<span className={styles.itemName}>{name}</span>
+							<span className={styles.itemLine}>{line}</span>
+						</span>
+					</label>
+				</div>
+			))}
+			<ErrorLine text={action.error} />
 		</div>
 	);
 }
@@ -447,6 +482,10 @@ export function Licences() {
 					</Link>
 				</span>
 			))}
+			{" · "}
+			<Link href={ENDS_MODEL} rel="noopener noreferrer" style={{ fontSize: "inherit" }} target="_blank">
+				DuplexTurn
+			</Link>
 		</span>
 	);
 }

@@ -288,8 +288,8 @@ export class VoiceEngine {
 	#me: string | undefined;
 	/** The microphone is muted (each start begins unmuted). */
 	#muted = false;
-	/** This person's pause before an utterance ends (seconds), sent to the room. */
-	#pause: number | undefined;
+	/** What ends this person's utterances, sent to the room. */
+	#ends: { readonly silence: number; readonly turn: boolean; readonly longest: number } | undefined;
 	readonly #playback = new SpeechPlayback({
 		log: (message) => this.#log(message),
 		setMicInputBlockedUntil: (time) => {
@@ -373,14 +373,17 @@ export class VoiceEngine {
 		return [...this.#talking].map((id) => this.#members.get(id)?.name ?? id);
 	}
 
-	/** This person's "Pause before sending" (seconds of silence that end an utterance): the room is told. */
-	setPause(seconds: number): void {
-		this.#pause = seconds;
-		this.#sendPause();
+	/**
+	 * What ends an utterance: this person's "Pause before sending" (`silence`, seconds); with `turn`, that it sounds
+	 * finished, after `longest` at most. The room is told: from the next utterance on.
+	 */
+	setEnds(ends: { readonly silence: number; readonly turn: boolean; readonly longest: number }): void {
+		this.#ends = ends;
+		this.#sendEnds();
 	}
 
-	#sendPause(): void {
-		if (this.#pause !== undefined) this.#send({ type: "vad", silence: this.#pause });
+	#sendEnds(): void {
+		if (this.#ends !== undefined) this.#send({ type: "vad", ...this.#ends });
 	}
 
 	/** The room's voice changed (the owner's choice): the room is told. */
@@ -770,7 +773,7 @@ export class VoiceEngine {
 			this.#me = event.you.id;
 			this.#members.clear();
 			for (const member of event.members) this.#members.set(member.id, member);
-			this.#sendPause();
+			this.#sendEnds();
 			if (this.#producer()) this.#sendConfig();
 			// Joined mid-utterance: its remaining audio follows.
 			if (event.current) this.#onSpeechStart(event.current.id, event.current.sampleRate);
@@ -780,7 +783,10 @@ export class VoiceEngine {
 			this.#members.delete(event.member.id);
 			this.#talking.delete(event.member.id);
 		} else if (event.type === "config") this.#log(`room voice ${event.voice} ${event.speed}`);
-		else if (event.type === "vad") this.#log(`pause before sending: ${event.silence} s`);
+		else if (event.type === "vad")
+			this.#log(
+				`${event.turn ? "sent when it sounds finished, at most after" : "pause before sending:"} ${event.silence} s`,
+			);
 		else if (event.type === "speak_ack") {
 			if (event.duplicate) this.#log(`sentence ${event.id}: already said (another tab)`);
 		} else if (event.type === "tts_start") this.#onSpeechStart(event.id, event.sampleRate);

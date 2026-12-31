@@ -12,6 +12,9 @@ export const SPEEDS = [0.8, 0.9, 1, 1.05, 1.1, 1.2, 1.3, 1.5] as const;
 /** The pauses offered (seconds). */
 export const PAUSES = [0.5, 0.6, 0.7, 0.8, 1, 1.2, 1.5, 2] as const;
 
+/** The longest pauses offered where the Pi hears when somebody has finished (seconds). */
+export const LONGEST = [1, 1.2, 1.5, 2] as const;
+
 /** What the room and the sample route are given. */
 export type ResolvedVoice = { voice: string; speed: number; language?: string };
 

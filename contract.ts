@@ -89,10 +89,17 @@ export const SPEAKERS = ["supertonic", "qwen"] as const;
 
 /** Their sizes in bytes, to say before anything is downloaded. */
 export const PART_BYTES: Readonly<Record<Part, number>> = {
-	parakeet: 739_508_576,
+	parakeet: 760_555_950,
 	supertonic: 401_276_744,
 	qwen: 2_017_148_624,
 };
+
+/**
+ * What ends an utterance: `pause`, a fixed pause (each person's `PausePreference`); `smart`, that who speaks sounds
+ * finished, a small model says, and in any case `LongestPreference`. Without that model it is the fixed pause.
+ */
+export const Ends = oneOf("pause", "smart");
+export type Ends = Static<typeof Ends>;
 
 /**
  * How far a part is on the speech server's machine: `none` (no server answers, or an older one), `missing` (not
@@ -216,7 +223,7 @@ const SpeechKindV3 = SpeechKindV2.evolve((e) =>
  * (`global`: false; a game lab's). All share Pi's one server and its downloads: where it runs is Global's alone, and
  * refused on another. `speaker`: what was chosen for it; null: nothing, it speaks as Global's does.
  */
-export const SpeechKind = SpeechKindV3.evolve(
+const SpeechKindV4 = SpeechKindV3.evolve(
 	(e) =>
 		e
 			.addState("global", bool())
@@ -228,6 +235,17 @@ export const SpeechKind = SpeechKindV3.evolve(
 			}),
 	// One per place, the nearest counts: made with "Override here", as the sets of agents' tools.
 	{ make: { atLeast: { people: editor, agents: admin } }, override: true },
+);
+
+/** Version 5: what ends an utterance, for the whole Pi (`Ends`); Global's alone, as where it runs. */
+export const SpeechKind = SpeechKindV4.evolve((e) =>
+	e
+		.addState("ends", Ends)
+		.addMethod("setEnds", obj({ ends: Ends }), nul())
+		.changeTick("read", { gives: ["url", "tokenSet", "own", "ownProgress", "asked", "global", "speaker", "ends"] })
+		.changeTick("manage", {
+			gives: ["read", "setUrl", "setToken", "tokenDrop", "setOwn", "choose", "setEnds"],
+		}),
 );
 
 /** The speech service's id. */
@@ -257,7 +275,7 @@ export const NO_URL = "";
  * a conversation's voice room for the calling person, who may send to the conversation's agent.
  */
 export const VoiceService = voicePlugin.remote("service", {
-	version: 9,
+	version: 10,
 	params: {},
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -275,6 +293,8 @@ export const VoiceService = voicePlugin.remote("service", {
 		parts: PartStates,
 		/** What speaks in Global; null: nobody chose yet. */
 		speaker: union([Speaker, nul()]),
+		/** What ends an utterance on this Pi. */
+		ends: Ends,
 	},
 	methods: {
 		refresh: method(),
@@ -352,6 +372,13 @@ export const PausePreference = voicePlugin.preference<number>("pause", {
 	version: 1,
 	schema: num({ min: MIN_PAUSE, max: MAX_PAUSE }),
 	default: DEFAULT_PAUSE,
+});
+
+/** With `Ends`' `smart`: the longest a person can pause before what they said is sent, whatever it sounds like. */
+export const LongestPreference = voicePlugin.preference<number>("longest", {
+	version: 1,
+	schema: num({ min: MIN_PAUSE, max: MAX_PAUSE }),
+	default: MAX_PAUSE,
 });
 
 /** `WS <ROOM_PATH>/<session>/<conversation>`: the person's voice room of a conversation (a single-use address). */

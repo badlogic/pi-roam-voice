@@ -19,7 +19,7 @@ import {
 import { AutosaveRow } from "./autosave-row.tsx";
 import { type OwnProgress, type SpeechKind, VoiceService } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { Licences, MODELS_READ, Models, PlaceModels } from "./models.tsx";
+import { EndRows, Licences, MODELS_READ, Models, PlaceModels } from "./models.tsx";
 import { NoteLink } from "./note-link.tsx";
 import { useFailureText } from "./speech-failure.tsx";
 import { TroubleText } from "./trouble.tsx";
@@ -32,7 +32,7 @@ const ADDRESS = /^https?:\/\/[^\s/]+(\/\S*)?$/;
 const normalizeAddress = (text: string) => text.trim().replace(/\/+$/, "");
 
 /** What the Settings part reads (Read gives it all). */
-export const SETTINGS_READ = ["url", "tokenSet", "own", "asked", "ownProgress", "global", "speaker"] as const;
+export const SETTINGS_READ = ["url", "tokenSet", "own", "asked", "ownProgress", "global", "speaker", "ends"] as const;
 
 /** What the part reads of the service: its voices and version, or why it can't be used. */
 const SETUP_READ = [...MODELS_READ, "failure"] as const;
@@ -67,6 +67,7 @@ export function SpeechSettings({ held, readOnly }: Props) {
 		<div className={styles.page} data-speech-settings="">
 			{own ? null : <ErrorLine text={why} />}
 			{known === undefined ? null : <Models choose={manage} service={known} />}
+			{known?.data.setup.state === "ready" ? <EndRows choose={manage} ends={held.data.ends} /> : null}
 			<details className={styles.technical} data-speech-technical="" open={!own && why !== undefined}>
 				<summary>{t("technical")}</summary>
 				<RowList>
