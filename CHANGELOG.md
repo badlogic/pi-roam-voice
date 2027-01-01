@@ -2,10 +2,21 @@
 
 ### Changed
 
-- **Needs Pi Roam 1.13**: update your Pi first. On Pi Roam 1.12 stay on 0.4.2; the README says how to install it there.
+- **Needs Pi Roam 1.13**: update your Pi first. On Pi Roam 1.12 stay on 0.4.3; the README says how to install it there.
 - The agents' tools over the Speech service and the set's own take one line of every request, not two.
-- For other plugins: `watching` and `speaking` are always there, and `contract.ts` holds what others may use and nothing
+- For other plugins: `watching`, `speaking`, `talk` and `say` are always there, and `contract.ts` holds what others may use and nothing
   else. What only this plugin uses moved to `own.ts`; the Speech service kind is served at version 5 alone.
+
+## [0.4.3]
+
+### Added
+
+- **For other plugins**: `talk` in `contract.server.ts` runs a whole conversation by voice between a person and a session's agent,
+  by the same rules as voice mode; the plugin hears, plays and shows. `say` says a text once.
+
+### Fixed
+
+- "Stop", said while an answer is read whose run is over already, ends the reading and is no longer sent as a message.
 
 ## [0.4.2] - 2027-01-01
 

@@ -43,7 +43,7 @@ Or from a terminal on the Pi's machine:
 pi-roam plugin install https://github.com/badlogic/pi-roam-voice
 ```
 
-On Pi Roam 1.12 install version 0.4.2, the last one for it: `git:github.com/badlogic/pi-roam-voice@v0.4.2`. It stays at that
+On Pi Roam 1.12 install version 0.4.3, the last one for it: `git:github.com/badlogic/pi-roam-voice@v0.4.3`. It stays at that
 version; once your Pi is on 1.13, remove it and install the address above. Settings and voices stay.
 
 That's all. Tap the waveform or the microphone in a session, tick what to download, and the Pi fetches it and starts listening.
@@ -205,6 +205,33 @@ page's voice mode stand for themselves: it ends with the last. It refuses a pers
 agent; that it is this person who talks, and that it ends when they stop or may no longer send, is the caller's to see to.
 `watching` doesn't count it.
 
+`talk(start, ctx)` (since 0.4.3) runs a whole conversation between a person and a session's agent, by the same rules as
+voice mode on the page (they are the same files): the room, the end of speech, sentences broken off, interruptions, the
+echo of the answer, "stop", messages in order and once, and answers read aloud as they are written. The agent knows that
+it is talked with for as long. You give it what the microphone hears, play what it hands you, and show its phase and
+words. It answers the talk, or why it can't begin: `page`, somebody talks in Pi's page there; `missing`, speech can't be
+used; `taken`, another talk has this conversation; `mayNot`, the person may not send there. `ended` says so when it ends
+by itself; after `replaced`, this plugin was updated: look the door up again and start anew.
+
+```ts
+const talk = await door?.talk(
+  {
+    session, conversation, person,
+    send: (text, requestId) => place(text, requestId), // as a message of yours; the same id again is the same message
+    play: (rate, samples) => speaker.play(rate, samples), // mono, 16 bits
+    hush: () => speaker.drop(),
+    phase: (now) => face.show(now),
+    words: ({ mine, answer, thinks, done }) => bubble.show(mine, answer, thinks, done),
+    ended: (why) => over(why),
+  },
+  ctx,
+);
+if (typeof talk === "object") microphone.on("data", (samples) => talk.hear(samples)); // mono, 16 bits, 16 kHz
+```
+
+`say({ session, person, markdown, most?, language?, play, hush }, ctx)` (since 0.4.3) says a text once without a talk, and
+answers what stops it; `undefined` while somebody talks in the page or speech can't be used.
+
 ## Design
 
 - **Its own speech server is a process of the Pi's server** (`own-process.ts`), never of a session's worker, held from the
@@ -243,7 +270,7 @@ agent; that it is this person who talks, and that it ends when they stop or may 
 | --- | --- |
 | `contract.ts` | what other plugins may use in every facet: the Speech service kind and the speech service tools |
 | `own.ts` | what only this plugin's facets share: `VoiceService`, `VoiceMode`, the preferences, the routes |
-| `contract.server.ts`, `door.ts` | speech for other plugins' server code: `at`, `look`, `give`, `room`, `watching`, `speaking` |
+| `contract.server.ts`, `door.ts` | speech for other plugins' server code: `at`, `look`, `give`, `room`, `watching`, `speaking`, `talk`, `say` |
 | `store.ts` | the speech service's address and token handle, whether it runs on this machine, what is downloaded, what speaks, and what ends an utterance |
 | `server-check.ts` | whether a pi-speech, new enough, answers at an address |
 | `own-process.ts`, `own-speech.ts` | the plugin's own speech server: kept running, its download followed |
@@ -255,6 +282,7 @@ agent; that it is this person who talks, and that it ends when they stop or may 
 | `speech.ts` | the kind's server, the service's voices, the token drop, `VoiceService` |
 | `bridge.ts` | the voice room's socket, bridged to the service's `/room` |
 | `listening.ts` | where voice mode or dictation is on now, for other plugins |
+| `talk.ts`, `talking.ts`, `talk-times.ts` | a talk for another plugin: what it needs around it, the talk itself, and where its time goes |
 | `spoken.ts` | whom other plugins talk with by voice, told to the session's worker |
 | `routes.ts` | a voice's sample, the voice log, the token drop's address |
 | `page-log.ts` | the page's voice log in the server's log |
@@ -272,7 +300,7 @@ agent; that it is this person who talks, and that it ends when they stop or may 
 | `trouble.tsx` | why a setup failed, in a sentence, the system's words folded |
 | `speech-settings.tsx`, `speech-failure.tsx`, `autosave-row.tsx` | the Speech service's Settings part, and why it can't be used |
 | `choice.ts`, `speaking.ts`, `page-fetch.ts` | what a person hears; samples, recordings and the voice log from the page |
-| `voice/` | p2's voice pipeline, ported |
+| `voice/` | p2's voice pipeline, ported; what is read, what interrupts and how messages wait is the same for the page and a talk |
 
 ## Develop
 

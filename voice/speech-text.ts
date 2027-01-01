@@ -142,3 +142,26 @@ export function isStopCommand(text: string): boolean {
 		STOP.has(normalized) || /^(?:ok(?:ay)?|please|hey) stop$/.test(normalized) || /^stop please$/.test(normalized)
 	);
 }
+
+/** The sentences of `markdown` to say aloud: no code, no tables, "a link" for an address; no more than `most` characters. */
+export function spokenOf(markdown: string, most = Number.POSITIVE_INFINITY): string[] {
+	const out: string[] = [];
+	let length = 0;
+	for (const sentence of new SpeechChunker().push(markdown, true)) {
+		length += sentence.length + 1;
+		if (length > most && out.length > 0) break;
+		out.push(sentence.slice(0, most));
+	}
+	return out;
+}
+
+const GERMAN =
+	/\b(?:der|die|das|und|ist|nicht|ein|eine|ich|du|wir|sie|es|mit|für|auf|dass|auch|noch|nur|von|zu|im|dem|den)\b|[äöüß]/giu;
+const ENGLISH = /\b(?:the|and|is|not|an|you|we|they|it|with|for|on|that|also|only|of|to|in|are|was|this|have)\b/giu;
+
+/** The language to say `text` in: German or English, whichever its words are; `before` where they don't say. */
+export function languageOf(text: string, before: string): string {
+	const count = (words: RegExp) => text.match(words)?.length ?? 0;
+	const [german, english] = [count(GERMAN), count(ENGLISH)];
+	return german === english ? before : german > english ? "de" : "en";
+}
