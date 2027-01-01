@@ -28,6 +28,7 @@ import {
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { MyPreferences } from "@earendil-works/pi-roam/v1/preferences";
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
@@ -45,6 +46,7 @@ import {
 import { type SpeechDoor, SpeechDoors } from "../contract.server.ts";
 import {
 	LOG_PATH,
+	ReplyStylePreference,
 	SAMPLE_PATH,
 	SAMPLE_TEXT,
 	SpeakerAt,
@@ -197,6 +199,20 @@ describe("a fresh install", () => {
 			assert.deepEqual([service.configured.value, service.failure.value], [false, null], "it can't be used yet");
 			await until(service.setup, ({ state }) => state === "unasked", within("nobody set it up", ctx));
 			await until(service.manage, (may) => may, within("its admin may", ctx));
+		});
+	});
+
+	it("registers reply-style preference for round-trip reads and writes", async () => {
+		await as(anna, async (ctx) => {
+			const style = await ctx.get(MyPreferences, { key: ReplyStylePreference.name });
+			await style.set({ version: ReplyStylePreference.version, value: "screen" }, ctx);
+			const sw = await style.current.watch(ctx);
+			try {
+				assert.equal(sw.value.version, ReplyStylePreference.version);
+				assert.equal(sw.value.value, "screen");
+			} finally {
+				await sw.stop();
+			}
 		});
 	});
 });

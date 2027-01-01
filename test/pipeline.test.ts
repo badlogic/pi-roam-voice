@@ -13,7 +13,7 @@ import { bargeInPhase, endNow } from "../voice/policy.ts";
 import { parseRoomFrame } from "../voice/protocol.ts";
 import { Resampler } from "../voice/resample.ts";
 import { Lateness, Reserve } from "../voice/reserve.ts";
-import { isStopCommand, SpeechChunker, speakable } from "../voice/speech-text.ts";
+import { condenseForSpeech, isStopCommand, SpeechChunker, speakable } from "../voice/speech-text.ts";
 import { PendingTranscripts, type TranscriptTarget } from "../voice/transcripts.ts";
 
 /** Waits until `check` holds (every 25 ms, at most 5 s). */
@@ -61,6 +61,69 @@ describe("voice speech text", () => {
 			assert(isStopCommand(text), text);
 		for (const text of ["Stop the server and restart it.", "Don't stop", "stopwatch"])
 			assert(!isStopCommand(text), text);
+	});
+
+	it("reads only the opening summary in leadOnly mode and condenses technical paths cleanly", () => {
+		const tableChunker = new SpeechChunker({ leadOnly: true });
+		assert.deepEqual(
+			[
+				...tableChunker.push("Done.\n| File | Fixed bug. Next ", false),
+				...tableChunker.push("Done.\n| File | Fixed bug. Next col |\nMore screen prose.\n", true),
+			],
+			["Done."],
+		);
+
+		const headingChunker = new SpeechChunker({ leadOnly: true });
+		assert.deepEqual(
+			[
+				...headingChunker.push("Fixed the bug.\n\n### 1. Root", false),
+				...headingChunker.push("Fixed the bug.\n\n### 1. Root Cause\nLong explanation.\n", true),
+			],
+			["Fixed the bug."],
+		);
+
+		const hrChunker = new SpeechChunker({ leadOnly: true });
+		const spoken: string[] = [];
+		const full = "Short summary.\n\n---\n\nDetailed diff below.";
+		for (let i = 1; i <= full.length; i++) spoken.push(...hrChunker.push(full.slice(0, i), i === full.length));
+		assert.deepEqual(spoken, ["Short summary."]);
+
+		assert.deepEqual(
+			new SpeechChunker({ leadOnly: true }).push(
+				"## Summary\nAll tests passed.\n\n## Details\n- `voice/engine.ts:42` updated.",
+				true,
+			),
+			["Summary", "All tests passed."],
+		);
+		assert.deepEqual(new SpeechChunker({ leadOnly: true }).push("Updated `src/voice/engine.ts#L42-L50`.", true), [
+			"Updated engine.ts.",
+		]);
+		assert.deepEqual(
+			new SpeechChunker({ leadOnly: true }).push(
+				"Found three issues on screen.\n- First bug in auth.\n- Second bug in cache.\n",
+				true,
+			),
+			["Found three issues on screen."],
+		);
+		assert.deepEqual(
+			new SpeechChunker({ leadOnly: true }).push(
+				"All checks passed.\n<details><summary>Logs</summary>\nLong stack trace.\n</details>",
+				true,
+			),
+			["All checks passed."],
+		);
+		assert.deepEqual(
+			new SpeechChunker({ leadOnly: true }).push("One. Two. Three. Four should stay on screen. Five too.", true),
+			["One.", "Two.", "Three."],
+		);
+		assert.equal(
+			condenseForSpeech("Checked C:\\Users\\dev\\app\\voice\\engine.ts:42:10 and /srv/app/worker.ts:12."),
+			"Checked engine.ts and worker.ts.",
+		);
+		assert.equal(
+			condenseForSpeech("Updated speech/crates/engine/src/parakeet.rs:352 in commit 9db3a10f (4a2c8e1b)."),
+			"Updated parakeet.rs in the commit.",
+		);
 	});
 });
 

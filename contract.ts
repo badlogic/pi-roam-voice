@@ -19,6 +19,7 @@ import {
 	bool,
 	EpochMs,
 	editor,
+	evolve,
 	type IdOf,
 	method,
 	nul,
@@ -335,7 +336,7 @@ export const SpeakerAt = voicePlugin.remote("speaker", {
  * conversation's prompt asks for short spoken answers, in `language` when it isn't English. Send (whoever may send to
  * the agent) switches it; it lasts while the person's page holds it.
  */
-export const VoiceMode = voicePlugin.remote("mode", {
+const VoiceModeV1 = voicePlugin.remote("mode", {
 	version: 1,
 	params: { session: SessionId, conversation: ConversationKey },
 	hostAddress: ({ session }) => Session({ session }),
@@ -346,6 +347,19 @@ export const VoiceMode = voicePlugin.remote("mode", {
 		read: { gives: ["on"] },
 		send: { gives: ["on", "set"] },
 	},
+});
+
+export const VoiceMode = evolve(VoiceModeV1, (e) =>
+	e.args("set", obj({ on: bool(), language: opt(Language), screen: opt(bool()) })),
+);
+
+/** How voice-mode answers are formatted: short spoken text only (`spoken`), or spoken summary + screen Markdown (`screen`). */
+export const ReplyStyle = oneOf("spoken", "screen");
+export type ReplyStyle = Static<typeof ReplyStyle>;
+export const ReplyStylePreference = voicePlugin.preference<ReplyStyle>("reply-style", {
+	version: 1,
+	schema: ReplyStyle,
+	default: "spoken",
 });
 
 /** How the person hears it, whatever speaks: the language it speaks, and how fast (Supertonic). */

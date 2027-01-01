@@ -207,6 +207,7 @@ export type Left = {
 	/** When (ms): only what was left a moment ago is gone on with. */
 	readonly at: number;
 	readonly muted: boolean;
+	readonly screen?: boolean | undefined;
 	readonly baseline: { readonly entry: number; readonly live?: string | undefined } | undefined;
 	/** The answers read to their end, or not to be read. */
 	readonly read: readonly string[];
@@ -240,6 +241,8 @@ export class VoiceEngine {
 	#running = false;
 	/** Answers are read aloud (voice mode); else it only listens (dictation). */
 	#speaks = true;
+	/** Voice+screen mode: read only the opening plain spoken summary and leave code/diffs/tables on screen. */
+	#screenMode = false;
 	#micStream: MediaStream | undefined;
 	/** Whether the microphone runs with the browser's echo canceller (off while the output is headphones). */
 	#echoCancellation = true;
@@ -434,6 +437,12 @@ export class VoiceEngine {
 		this.#sendEnds();
 	}
 
+	/** Voice+screen dual-channel reading: when true, only the opening spoken summary is read aloud. */
+	setScreenMode(screen: boolean): void {
+		this.#screenMode = screen;
+		for (const chunker of this.#chunkers.values()) chunker.setLeadOnly(screen);
+	}
+
 	/** Whether the microphone may hear the agent: as the room was last told what ends an utterance. */
 	#echoes = false;
 	#echoTimer: ReturnType<typeof setTimeout> | undefined;
@@ -511,6 +520,7 @@ export class VoiceEngine {
 		this.error = undefined;
 		this.audioBlocked = false;
 		this.#muted = left?.muted ?? false;
+		if (left?.screen !== undefined) this.#screenMode = left.screen;
 		this.#set("connecting");
 		this.#baseline = undefined;
 		this.#skip.clear();
@@ -592,6 +602,7 @@ export class VoiceEngine {
 		return {
 			at: now,
 			muted: this.#muted,
+			screen: this.#screenMode,
 			baseline: this.#baseline,
 			read: [...this.#skip].filter((answer) => !begun.has(answer)),
 			begun: [...begun].filter(([, sentences]) => Number.isFinite(sentences)),
@@ -1102,7 +1113,7 @@ export class VoiceEngine {
 			}
 			let chunker = this.#chunkers.get(answer.key);
 			if (!chunker) {
-				chunker = new SpeechChunker();
+				chunker = new SpeechChunker({ leadOnly: this.#screenMode });
 				this.#chunkers.set(answer.key, chunker);
 				this.#log(`answer ${answer.key}: new${answer.entry === undefined ? "" : ` (entry ${answer.entry})`}`);
 			}

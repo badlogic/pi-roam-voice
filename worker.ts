@@ -53,13 +53,31 @@ export const VOICE_PROMPT = [
 	"quick lookups yourself. When the subagent reports, tell the person the outcome briefly.",
 ].join(" ");
 
-/** Whose voice mode is on, per conversation of this worker (by its key): each person's language, if any. */
-const voices = new Map<string, Map<string, string | undefined>>();
+/** Voice+screen prompt: self-contained spoken lead before `---`, full diffs/code/tables/paths on screen below. */
+export const VOICE_SCREEN_PROMPT = [
+	"The person is talking to you by voice while looking at the screen: their messages are transcribed speech (expect",
+	"recognition errors; read them charitably). Start with one or two self-contained plain spoken sentences summarizing",
+	"what matters (no Markdown, code, URLs, or file paths, and do not end with a colon introducing what follows): only",
+	"this opening lead is read aloud. Put any code blocks, diffs, file paths, tables, or detailed lists below a",
+	"horizontal rule (`---`) on the screen.",
+	"When they pause, what they say may reach you as two or three messages in a row: read those as one.",
+	"When you are about to use tools, first say in one short sentence what you are about to do. A direct answer needs",
+	"no announcement.",
+	"Stay responsive: when the person talks over you, your run is stopped. Hand anything that takes more than a few",
+	"seconds (coding, commands, research, multi-step work) to a subagent with your subagent tools, if you have them:",
+	"give it a complete brief and do not wait for it, say in one sentence what you handed off, and end your turn. Do",
+	"quick lookups yourself. When the subagent reports, tell the person the outcome briefly.",
+].join(" ");
+
+type VoiceSetting = { readonly language: string | undefined; readonly screen: boolean };
+
+/** Whose voice mode is on, per conversation of this worker (by its key): each person's language and screen flag. */
+const voices = new Map<string, Map<string, VoiceSetting>>();
 
 /** Sets `person`'s voice mode in `conversation`. */
-export function setVoice(conversation: string, person: string, on: boolean, language?: string): void {
-	const people = voices.get(conversation) ?? new Map<string, string | undefined>();
-	if (on) people.set(person, language);
+export function setVoice(conversation: string, person: string, on: boolean, language?: string, screen = false): void {
+	const people = voices.get(conversation) ?? new Map<string, VoiceSetting>();
+	if (on) people.set(person, { language, screen });
 	else people.delete(person);
 	if (people.size > 0) voices.set(conversation, people);
 	else voices.delete(conversation);
@@ -74,20 +92,21 @@ export function languageName(language: string): string {
 	}
 }
 
-/** The section's text: the spoken style, and the language to answer in when someone chose one other than English. */
-export function voicePrompt(language: string | undefined): string {
-	if (language === undefined || language.toLowerCase().split("-")[0] === "en") return VOICE_PROMPT;
+/** The section's text: the spoken style (eyes-free or voice+screen), and spoken language. */
+export function voicePrompt(language: string | undefined, screen = false): string {
+	const base = screen ? VOICE_SCREEN_PROMPT : VOICE_PROMPT;
+	if (language === undefined || language.toLowerCase().split("-")[0] === "en") return base;
 	const name = languageName(language);
-	return `${VOICE_PROMPT} Speak ${name}: reply in ${name}, since your replies are read aloud in ${name}.`;
+	return `${base} Speak ${name}: reply in ${name}, since your replies are read aloud in ${name}.`;
 }
 
 /** The section of `conversation` (Durable's id as text): on while anyone's voice mode is on there. */
 export function voiceSection(conversation: string): string | undefined {
 	const people = voices.get(conversation);
 	if (people === undefined) return undefined;
-	// The language of whoever switched on last.
-	const languages = [...people.values()];
-	return voicePrompt(languages.at(-1));
+	const last = [...people.values()].at(-1);
+	if (last === undefined) return undefined;
+	return voicePrompt(last.language, last.screen);
 }
 
 /** The always-installed extension giving every conversation the `voice` section. */
@@ -216,14 +235,14 @@ export default defineFacet((host, self) => {
 			);
 			return {
 				on: () => self.derive([on], ([value]) => value),
-				set: async ({ on: next, language }) => {
-					setVoice(conversation, person, next, language);
+				set: async ({ on: next, language, screen }) => {
+					setVoice(conversation, person, next, language, screen ?? false);
 					on.set(next);
 					return null;
 				},
 			};
 		},
-		{ admit: admitBySessionAccess(VoiceMode) },
+		{ admit: admitBySessionAccess(VoiceMode), accepts: { 1: { methods: { set: { args: (old) => old } } } } },
 	);
 });
 
