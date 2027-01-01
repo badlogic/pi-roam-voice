@@ -6,7 +6,14 @@ import { Stack, Text } from "@earendil-works/elanor-react";
 import { ErrorLine, PickRow, RowList, useAction, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import { LONGEST, languagesOf, modelOf, offerOf, PAUSES, resolved, SPEEDS } from "./choice.ts";
-import { LongestPreference, PausePreference, type Speaking, VoiceService } from "./contract.ts";
+import {
+	LongestPreference,
+	PausePreference,
+	type ReplyStyle,
+	ReplyStylePreference,
+	type Speaking,
+	VoiceService,
+} from "./contract.ts";
 import { messages } from "./messages.ts";
 import { playSample } from "./page-fetch.ts";
 import { useSpeaking } from "./speaking.ts";
@@ -25,6 +32,7 @@ export function VoiceSection() {
 	const { speaking, set } = useSpeaking();
 	const fixed = usePreference(PausePreference);
 	const longest = usePreference(LongestPreference);
+	const [replyStyle, setReplyStyle] = usePreference(ReplyStylePreference);
 	const action = useAction();
 	if (service.kind === "loading") return null;
 	if (service.kind !== "ready") return <ErrorLine text={service.kind === "failed" ? service.error : service.why} />;
@@ -76,6 +84,16 @@ export function VoiceSection() {
 						label: t("seconds", value.toFixed(1)),
 					}))}
 					value={String(pause)}
+				/>
+				<PickRow
+					data={{ "data-voice-reply-style": replyStyle }}
+					label={t("replyStyle")}
+					onPick={(next) => void action.overlap((ctx) => setReplyStyle(next as ReplyStyle, ctx))}
+					options={[
+						{ value: "spoken", label: t("replyStyleSpoken") },
+						{ value: "screen", label: t("replyStyleScreen") },
+					]}
+					value={replyStyle}
 				/>
 			</RowList>
 			<ErrorLine text={action.error} />

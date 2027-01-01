@@ -11,6 +11,7 @@ import { SpeechDoors } from "./contract.server.ts";
 import {
 	LongestPreference,
 	PausePreference,
+	ReplyStylePreference,
 	SPEECH_SWITCHES,
 	SpeakingPreference,
 	SpeechToolsKind,
@@ -37,5 +38,11 @@ export default defineFacet((host, self) => {
 	serveListening(host);
 	serveRoutes(host);
 	self.contribute(SpeechDoors, DOOR);
-	self.contribute(Preferences, [VoicePreference, SpeakingPreference, PausePreference, LongestPreference]);
+	self.contribute(Preferences, [
+		VoicePreference,
+		SpeakingPreference,
+		PausePreference,
+		LongestPreference,
+		ReplyStylePreference,
+	]);
 });

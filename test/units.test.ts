@@ -15,7 +15,7 @@ import { base64Of, isPlain, spoken, wavOf } from "../recording.ts";
 import { setupOf, voicesOf, whereOf } from "../speech.ts";
 import { microphoneError } from "../voice/engine.ts";
 import { Interruption, isEcho } from "../voice/interruption.ts";
-import { setVoice, VOICE_PROMPT, voicePrompt, voiceSection } from "../worker.ts";
+import { setVoice, VOICE_PROMPT, VOICE_SCREEN_PROMPT, voicePrompt, voiceSection } from "../worker.ts";
 import { FAKE_VOICES } from "./fake-speech.ts";
 
 describe("the bridge", () => {
@@ -234,6 +234,11 @@ describe("the prompt section", () => {
 		assert.equal(voiceSection("7"), undefined);
 		assert.equal(voicePrompt("en-GB"), VOICE_PROMPT);
 		assert.equal(voicePrompt(undefined), VOICE_PROMPT);
+		assert.equal(voicePrompt("en", true), VOICE_SCREEN_PROMPT);
+		assert.match(voicePrompt("de", true), /horizontal rule/);
+		setVoice("9", "person:ann", true, "de", true);
+		assert.match(voiceSection("9") ?? "", /horizontal rule/);
+		setVoice("9", "person:ann", false);
 	});
 });
 
