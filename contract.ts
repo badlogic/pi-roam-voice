@@ -26,6 +26,7 @@ import {
 	obj,
 	oneOf,
 	opt,
+	PersonId,
 	Server,
 	Session,
 	SessionId,
@@ -346,6 +347,20 @@ export const VoiceMode = voicePlugin.remote("mode", {
 		read: { gives: ["on"] },
 		send: { gives: ["on", "set"] },
 	},
+});
+
+/**
+ * Whom other plugins' server code talks with by voice in a conversation (`SpeechDoor.speaking`), on the session's worker
+ * beside `VoiceMode`: the same prompt section, for the server alone. `set` takes everybody at once, the last one's
+ * language counts; `on`: somebody is. It is forgotten when the server lets go of it.
+ */
+export const Spoken = voicePlugin.remote("spoken", {
+	version: 1,
+	params: { session: SessionId, conversation: ConversationKey },
+	hostAddress: ({ session }) => Session({ session }),
+	admission: obj({}),
+	state: { on: bool() },
+	methods: { set: method(obj({ people: arr(obj({ person: PersonId, language: opt(Language) })) })) },
 });
 
 /** How the person hears it, whatever speaks: the language it speaks, and how fast (Supertonic). */

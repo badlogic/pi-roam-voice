@@ -8,8 +8,11 @@
 import {
 	agentKind,
 	agentTool,
+	allow,
 	bool,
+	constant,
 	defineFacet,
+	deny,
 	EpochMs,
 	obj,
 	opt,
@@ -34,6 +37,7 @@ import {
 	SpeechKind,
 	SpeechToolsKind,
 	SpeechUrl,
+	Spoken,
 	VoiceMode,
 } from "./contract.ts";
 import { voicePlugin } from "./plugin.ts";
@@ -225,7 +229,48 @@ export default defineFacet((host, self) => {
 		},
 		{ admit: admitBySessionAccess(VoiceMode) },
 	);
+	host.serve(
+		Spoken,
+		({ conversation }, _principal, _admitted, self) => {
+			const on = self.writable(false);
+			self.open(
+				async () => conversation,
+				() => setSpoken(conversation, []),
+			);
+			return {
+				on: self.derive([on], ([value]) => value),
+				set: async ({ people }) => {
+					setSpoken(conversation, people);
+					on.set(people.length > 0);
+					return null;
+				},
+			};
+		},
+		{
+			admit: (_params, principal) =>
+				constant(principal.kind === "server" ? allow({}) : deny("badlogic.voice: for the server only")),
+		},
+	);
 });
+
+/** Whom the server says is talked with by voice in `conversation`, everybody at once (`Spoken`), beside the pages' own. */
+export function setSpoken(
+	conversation: string,
+	people: readonly { person: string; language?: string | undefined }[],
+): void {
+	const key = (person: string) => `spoken:${person}`;
+	const now = voices.get(conversation);
+	const keep = new Set(people.map(({ person }) => key(person)));
+	for (const who of [...(now?.keys() ?? [])])
+		if (who.startsWith("spoken:") && !keep.has(who)) setVoice(conversation, who, false);
+	for (const { person, language } of people) {
+		const who = key(person);
+		if (now?.has(who) && now.get(who) === language) continue;
+		// Again at the end: the language of whoever came last.
+		setVoice(conversation, who, false);
+		setVoice(conversation, who, true, language);
+	}
+}
 
 /** Who a switch is: the person, or the server and the session's worker (tests, server code). */
 function principalKey(principal: PiRoamPrincipal): string {
