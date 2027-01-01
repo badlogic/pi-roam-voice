@@ -234,6 +234,10 @@ describe("the prompt section", () => {
 		assert.equal(voiceSection("7"), undefined);
 		assert.equal(voicePrompt("en-GB"), VOICE_PROMPT);
 		assert.equal(voicePrompt(undefined), VOICE_PROMPT);
+		assert.match(voicePrompt("de", true), /steers your run unless they say stop/);
+		setVoice("9", "person:ann", true, "de", true);
+		assert.match(voiceSection("9") ?? "", /steers your run/);
+		setVoice("9", "person:ann", false);
 	});
 });
 

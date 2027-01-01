@@ -13,7 +13,7 @@ import { bargeInPhase, endNow } from "../voice/policy.ts";
 import { parseRoomFrame } from "../voice/protocol.ts";
 import { Resampler } from "../voice/resample.ts";
 import { Lateness, Reserve } from "../voice/reserve.ts";
-import { isStopCommand, SpeechChunker, speakable } from "../voice/speech-text.ts";
+import { isAbortDirective, isStopCommand, SpeechChunker, speakable } from "../voice/speech-text.ts";
 import { PendingTranscripts, type TranscriptTarget } from "../voice/transcripts.ts";
 
 /** Waits until `check` holds (every 25 ms, at most 5 s). */
@@ -61,6 +61,37 @@ describe("voice speech text", () => {
 			assert(isStopCommand(text), text);
 		for (const text of ["Stop the server and restart it.", "Don't stop", "stopwatch"])
 			assert(!isStopCommand(text), text);
+	});
+
+	it("distinguishes urgent abort directives from hyphenated compounds and normal coding sentences", () => {
+		for (const text of [
+			"Stop, wrong repo!",
+			"Stop. Don't push!",
+			"Stopp, nicht pushen!",
+			"Stopp. Nicht pushen!",
+			"No, stop, don't push!",
+			"Abort, wrong repo!",
+			"Cancel that, use Vitest instead",
+			"Stop - wrong branch!",
+			"Para, no hagas push!",
+			"Arrête, ne pousse pas!",
+			"Стоп, не пушь!",
+			"ストップ、プッシュしないで！",
+			"멈춰, 푸시하지 마!",
+		])
+			assert(isAbortDirective(text), text);
+		for (const text of [
+			"Stop",
+			"Stopp",
+			"Halt sofort!",
+			"Stop the container and restart it",
+			"Stop that container and restart it",
+			"Cancel that PR later",
+			"Halt das Fenster offen",
+			"Stop-gap fix is fine",
+			"Cancel-button needs a tooltip",
+		])
+			assert(!isAbortDirective(text), text);
 	});
 });
 
@@ -440,6 +471,30 @@ describe("voice interruption by words", () => {
 		interruption.speechStart();
 		assert.deepEqual(interruption.final("Check the build."), { text: undefined, stopped: false });
 		assert.deepEqual(interruption.final(""), { text: "Check the build.", stopped: true });
+	});
+
+	it("steers without stopping the active run when steerOnBargeIn is set, while honoring stops and urgent directives", () => {
+		const { interruption, did, advance } = setup({ steerOnBargeIn: true });
+		interruption.speechStart();
+		interruption.interim("Stop");
+		assert.deepEqual(did, ["cut speech"]);
+		interruption.interim("Stop the server");
+		assert.deepEqual(did, ["cut speech"]);
+		assert.deepEqual(interruption.final("Stop the server and rebuild"), {
+			text: "Stop the server and rebuild",
+			stopped: false,
+		});
+		assert.deepEqual(did, ["cut speech"]);
+		did.length = 0;
+		interruption.speechStart();
+		assert.deepEqual(interruption.final("Also ich wollte noch", true, 0), { text: undefined, stopped: false });
+		advance(1000);
+		interruption.speechStart();
+		assert.deepEqual(interruption.final("Stopp. Nicht pushen!", true, 0), {
+			text: "Stopp. Nicht pushen!",
+			stopped: true,
+		});
+		assert.deepEqual(did, ["cut speech", "cut speech", "stop run"]);
 	});
 
 	it("forgets the utterances in progress when the room's connection ends, returning what was held", () => {

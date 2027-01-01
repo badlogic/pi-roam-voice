@@ -42,6 +42,8 @@ import {
 } from "react";
 import { endOf, resolved } from "./choice.ts";
 import {
+	type BargeInMode,
+	BargeInPreference,
 	LongestPreference,
 	PausePreference,
 	type Speaker,
@@ -224,6 +226,7 @@ function VoiceControl({
 	const { speaking } = useSpeaking();
 	const [pause] = usePreference(PausePreference);
 	const [longest] = usePreference(LongestPreference);
+	const [bargeIn] = usePreference(BargeInPreference);
 	const ends = serviceHeld?.data.ends ?? "pause";
 	const voices = serviceHeld?.data.voices ?? null;
 	const place = useMemo(() => ({ workspace }), [workspace]);
@@ -239,12 +242,14 @@ function VoiceControl({
 		voices,
 		speaker,
 		speaking,
+		bargeIn,
 		mode,
 		ready,
 	});
 
 	// What ends an utterance reaches the room (again after each welcome: the engine keeps it).
 	useEffect(() => engine.setEnds(endOf(ends, pause, longest)), [engine, ends, pause, longest]);
+	useEffect(() => engine.setBargeIn(bargeIn), [engine, bargeIn]);
 
 	// The orb follows the sound frame by frame, outside React.
 	const orb = useRef<HTMLSpanElement>(null);
@@ -436,6 +441,7 @@ type EngineInputs = {
 	readonly voices: Voices | null;
 	readonly speaker: Speaker | null;
 	readonly speaking: Speaking;
+	readonly bargeIn: BargeInMode;
 	readonly mode: Held<typeof VoiceMode>["can"]["send"];
 	/** The speech server can be used. */
 	readonly ready: boolean;
@@ -455,6 +461,7 @@ function useVoiceEngine({
 	voices,
 	speaker,
 	speaking,
+	bargeIn,
 	mode,
 	ready,
 }: EngineInputs): VoiceEngine {
@@ -594,17 +601,21 @@ function useVoiceEngine({
 	const coming = moving?.engine.speaks === true && (view == null || comes);
 	const running = (engine.running && engine.speaks) || coming;
 	const language = running ? resolved(voices, speaker, speaking).language : undefined;
+	const steer = running ? bargeIn === "steer" : undefined;
 	useEffect(() => {
 		if (mode === undefined) return;
 		if (!running && !wasOn.has(mode)) return;
 		if (running) wasOn.add(mode);
 		else wasOn.delete(mode);
-		void switchRun((ctx) => mode.set({ on: running, ...(language === undefined ? {} : { language }) }, ctx)).then(
-			(done) => {
-				if (done.kind === "failed") reportError("badlogic.voice: voice mode's switch", done.error);
-			},
-		);
-	}, [mode, running, language, switchRun]);
+		void switchRun((ctx) =>
+			mode.set(
+				{ on: running, ...(language === undefined ? {} : { language }), ...(steer === undefined ? {} : { steer }) },
+				ctx,
+			),
+		).then((done) => {
+			if (done.kind === "failed") reportError("badlogic.voice: voice mode's switch", done.error);
+		});
+	}, [mode, running, language, steer, switchRun]);
 	return engine;
 }
 

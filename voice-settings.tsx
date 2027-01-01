@@ -6,7 +6,14 @@ import { Stack, Text } from "@earendil-works/elanor-react";
 import { ErrorLine, PickRow, RowList, useAction, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import { LONGEST, languagesOf, modelOf, offerOf, PAUSES, resolved, SPEEDS } from "./choice.ts";
-import { LongestPreference, PausePreference, type Speaking, VoiceService } from "./contract.ts";
+import {
+	type BargeInMode,
+	BargeInPreference,
+	LongestPreference,
+	PausePreference,
+	type Speaking,
+	VoiceService,
+} from "./contract.ts";
 import { messages } from "./messages.ts";
 import { playSample } from "./page-fetch.ts";
 import { useSpeaking } from "./speaking.ts";
@@ -25,6 +32,7 @@ export function VoiceSection() {
 	const { speaking, set } = useSpeaking();
 	const fixed = usePreference(PausePreference);
 	const longest = usePreference(LongestPreference);
+	const [bargeIn, setBargeIn] = usePreference(BargeInPreference);
 	const action = useAction();
 	if (service.kind === "loading") return null;
 	if (service.kind !== "ready") return <ErrorLine text={service.kind === "failed" ? service.error : service.why} />;
@@ -76,6 +84,16 @@ export function VoiceSection() {
 						label: t("seconds", value.toFixed(1)),
 					}))}
 					value={String(pause)}
+				/>
+				<PickRow
+					data={{ "data-voice-barge-in": bargeIn }}
+					label={t("bargeIn")}
+					onPick={(next) => void action.overlap((ctx) => setBargeIn(next as BargeInMode, ctx))}
+					options={[
+						{ value: "stop", label: t("bargeInStop") },
+						{ value: "steer", label: t("bargeInSteer") },
+					]}
+					value={bargeIn}
 				/>
 			</RowList>
 			<ErrorLine text={action.error} />
