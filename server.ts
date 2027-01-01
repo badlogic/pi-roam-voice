@@ -9,6 +9,7 @@ import { Preferences } from "@earendil-works/pi-roam/v1/server/preferences";
 import { serveBridge } from "./bridge.ts";
 import { SpeechDoors } from "./contract.server.ts";
 import {
+	BargeInPreference,
 	LongestPreference,
 	PausePreference,
 	SPEECH_SWITCHES,
@@ -37,5 +38,11 @@ export default defineFacet((host, self) => {
 	serveListening(host);
 	serveRoutes(host);
 	self.contribute(SpeechDoors, DOOR);
-	self.contribute(Preferences, [VoicePreference, SpeakingPreference, PausePreference, LongestPreference]);
+	self.contribute(Preferences, [
+		VoicePreference,
+		SpeakingPreference,
+		PausePreference,
+		LongestPreference,
+		BargeInPreference,
+	]);
 });

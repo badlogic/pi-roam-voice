@@ -50,7 +50,7 @@ import {
 	type RoomMember,
 	type UtteranceEnd,
 } from "./protocol.ts";
-import { isStopCommand, SpeechChunker } from "./speech-text.ts";
+import { isAbortDirective, isStopCommand, SpeechChunker } from "./speech-text.ts";
 import { PendingTranscripts, voiceMessage } from "./transcripts.ts";
 
 /**
@@ -240,6 +240,8 @@ export class VoiceEngine {
 	#running = false;
 	/** Answers are read aloud (voice mode); else it only listens (dictation). */
 	#speaks = true;
+	/** Speaking while the agent works: stop its run (`stop`), or steer it without aborting (`steer`). */
+	#bargeInMode: "stop" | "steer" = "stop";
 	#micStream: MediaStream | undefined;
 	/** Whether the microphone runs with the browser's echo canceller (off while the output is headphones). */
 	#echoCancellation = true;
@@ -269,6 +271,7 @@ export class VoiceEngine {
 				busy: this.#busy && this.#speaks,
 				speaking: this.#speaking(),
 				echoing: this.#speaking() || Date.now() - this.#spokeAt < ECHO_TAIL_MS,
+				steerOnBargeIn: this.#bargeInMode === "steer",
 				chatMode: chat?.chatMode ?? false,
 				agentName: chat?.agentName,
 				said: () => this.#recentAnswers(),
@@ -432,6 +435,11 @@ export class VoiceEngine {
 	setEnds(ends: UtteranceEnd): void {
 		this.#ends = ends;
 		this.#sendEnds();
+	}
+
+	/** What speaking while the agent works does: stop the run (`stop`) or steer it (`steer`). */
+	setBargeIn(mode: "stop" | "steer"): void {
+		this.#bargeInMode = mode;
 	}
 
 	/** Whether the microphone may hear the agent: as the room was last told what ends an utterance. */
@@ -994,7 +1002,8 @@ export class VoiceEngine {
 		if (message.interrupts) this.#muteCurrent("new message");
 		// Talking to Pi interrupts, as in a conversation: a busy run is stopped before the first such message (unless
 		// its words stopped it already), so it is answered now. Work handed to a doer subagent keeps going.
-		this.#transcripts.push(message.text, message.interrupts && !stopped);
+		const hardStop = this.#bargeInMode !== "steer" || isAbortDirective(text);
+		this.#transcripts.push(message.text, message.interrupts && hardStop && !stopped);
 	}
 
 	#hear(text: string): void {

@@ -28,6 +28,7 @@ import {
 	type WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { MyPreferences } from "@earendil-works/pi-roam/v1/preferences";
 import { FileVaultKind } from "@earendil-works/pi-roam/v1/secrets";
 import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
@@ -44,6 +45,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { type SpeechDoor, SpeechDoors } from "../contract.server.ts";
 import {
+	BargeInPreference,
 	LOG_PATH,
 	SAMPLE_PATH,
 	SAMPLE_TEXT,
@@ -197,6 +199,20 @@ describe("a fresh install", () => {
 			assert.deepEqual([service.configured.value, service.failure.value], [false, null], "it can't be used yet");
 			await until(service.setup, ({ state }) => state === "unasked", within("nobody set it up", ctx));
 			await until(service.manage, (may) => may, within("its admin may", ctx));
+		});
+	});
+
+	it("registers barge-in preference for round-trip reads and writes", async () => {
+		await as(anna, async (ctx) => {
+			const barge = await ctx.get(MyPreferences, { key: BargeInPreference.name });
+			await barge.set({ version: BargeInPreference.version, value: "steer" }, ctx);
+			const bw = await barge.current.watch(ctx);
+			try {
+				assert.equal(bw.value.version, BargeInPreference.version);
+				assert.equal(bw.value.value, "steer");
+			} finally {
+				await bw.stop();
+			}
 		});
 	});
 });

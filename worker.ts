@@ -53,13 +53,18 @@ export const VOICE_PROMPT = [
 	"quick lookups yourself. When the subagent reports, tell the person the outcome briefly.",
 ].join(" ");
 
-/** Whose voice mode is on, per conversation of this worker (by its key): each person's language, if any. */
-const voices = new Map<string, Map<string, string | undefined>>();
+const STOP_CLAUSE = "when the person talks over you, your run is stopped.";
+const STEER_CLAUSE = "when the person speaks while you work, their message steers your run unless they say stop.";
+
+type VoiceSetting = { readonly language: string | undefined; readonly steer: boolean };
+
+/** Whose voice mode is on, per conversation of this worker (by its key): each person's language and steer flag. */
+const voices = new Map<string, Map<string, VoiceSetting>>();
 
 /** Sets `person`'s voice mode in `conversation`. */
-export function setVoice(conversation: string, person: string, on: boolean, language?: string): void {
-	const people = voices.get(conversation) ?? new Map<string, string | undefined>();
-	if (on) people.set(person, language);
+export function setVoice(conversation: string, person: string, on: boolean, language?: string, steer = false): void {
+	const people = voices.get(conversation) ?? new Map<string, VoiceSetting>();
+	if (on) people.set(person, { language, steer });
 	else people.delete(person);
 	if (people.size > 0) voices.set(conversation, people);
 	else voices.delete(conversation);
@@ -74,20 +79,21 @@ export function languageName(language: string): string {
 	}
 }
 
-/** The section's text: the spoken style, and the language to answer in when someone chose one other than English. */
-export function voicePrompt(language: string | undefined): string {
-	if (language === undefined || language.toLowerCase().split("-")[0] === "en") return VOICE_PROMPT;
+/** The section's text: the spoken style, barge-in mode, and spoken language. */
+export function voicePrompt(language: string | undefined, steer = false): string {
+	const base = steer ? VOICE_PROMPT.replace(STOP_CLAUSE, STEER_CLAUSE) : VOICE_PROMPT;
+	if (language === undefined || language.toLowerCase().split("-")[0] === "en") return base;
 	const name = languageName(language);
-	return `${VOICE_PROMPT} Speak ${name}: reply in ${name}, since your replies are read aloud in ${name}.`;
+	return `${base} Speak ${name}: reply in ${name}, since your replies are read aloud in ${name}.`;
 }
 
 /** The section of `conversation` (Durable's id as text): on while anyone's voice mode is on there. */
 export function voiceSection(conversation: string): string | undefined {
 	const people = voices.get(conversation);
 	if (people === undefined) return undefined;
-	// The language of whoever switched on last.
-	const languages = [...people.values()];
-	return voicePrompt(languages.at(-1));
+	const last = [...people.values()].at(-1);
+	if (last === undefined) return undefined;
+	return voicePrompt(last.language, last.steer);
 }
 
 /** The always-installed extension giving every conversation the `voice` section. */
@@ -216,14 +222,14 @@ export default defineFacet((host, self) => {
 			);
 			return {
 				on: () => self.derive([on], ([value]) => value),
-				set: async ({ on: next, language }) => {
-					setVoice(conversation, person, next, language);
+				set: async ({ on: next, language, steer }) => {
+					setVoice(conversation, person, next, language, steer ?? false);
 					on.set(next);
 					return null;
 				},
 			};
 		},
-		{ admit: admitBySessionAccess(VoiceMode) },
+		{ admit: admitBySessionAccess(VoiceMode), accepts: { 1: { methods: { set: { args: (old) => old } } } } },
 	);
 });
 

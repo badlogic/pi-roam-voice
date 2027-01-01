@@ -20,7 +20,7 @@
 //   half. So is one in the middle of something, for a while (UNFINISHED_MS).
 //
 // A service without interim transcripts interrupts at the final (after the utterance), by the same rule.
-import { isStopCommand } from "./speech-text.ts";
+import { isAbortDirective, isStopCommand, isUnambiguousInterimStop } from "./speech-text.ts";
 import { voiceMessage } from "./transcripts.ts";
 
 /** What the engine knows when words arrive. */
@@ -34,6 +34,11 @@ export type InterruptionState = {
 	 * room decodes an utterance after it ended).
 	 */
 	echoing?: boolean;
+	/**
+	 * Steer-first barge-in: speaking over the agent cuts its speech immediately, but keeps its running tool/turn alive
+	 * and delivers corrections via `whenBusy: "steer"`; only explicit stop commands or urgent abort directives stop the run.
+	 */
+	steerOnBargeIn?: boolean;
 	chatMode: boolean;
 	agentName: string | undefined;
 	/** What the agent said lately (its latest answers' text), to tell an echo from the speaker's words. */
@@ -240,7 +245,7 @@ export class Interruption {
 		if (current === undefined) return;
 		const state = this.#deps.state();
 		current.overlapped ||= state.speaking || state.echoing === true;
-		this.#consider(text, current);
+		this.#consider(text, current, false);
 	}
 
 	/**
@@ -258,7 +263,7 @@ export class Interruption {
 			overlapped: false,
 		};
 		const words = meaningful(text) && (utterance.cut || utterance.stopped || !this.#echo(text, utterance));
-		if (words) this.#consider(text, utterance);
+		if (words) this.#consider(text, utterance, true);
 		else if (utterance.candidate) this.#drop(text.trim() ? "no words, or the agent's own" : "nothing recognized");
 		else if (text.trim()) this.#deps.log(`final dropped: no words (${text.trim().length} chars)`);
 		if (words) {
@@ -272,8 +277,8 @@ export class Interruption {
 		}
 		if (words) {
 			this.#heldUntil = unfinished ? this.#now() + UNFINISHED_MS - silence * 1000 : undefined;
-			// "Stop" after a piece broken off is no part of it: he gave that up.
-			if (isStopCommand(text)) {
+			// "Stop" or an urgent abort directive after a broken-off fragment replaces it and releases immediately.
+			if (isStopCommand(text) || isAbortDirective(text)) {
 				if (this.#held.length > 1) this.#deps.log("what was held is dropped: stop");
 				this.#held.splice(0, this.#held.length - 1);
 				this.#heldUntil = undefined;
@@ -312,12 +317,18 @@ export class Interruption {
 		return { text, stopped };
 	}
 
-	#consider(text: string, utterance: Utterance): void {
+	#consider(text: string, utterance: Utterance, isFinal: boolean): void {
 		if (!meaningful(text) || (!utterance.cut && !utterance.stopped && this.#echo(text, utterance))) return;
 		const state = this.#deps.state();
 		const addressed = voiceMessage(text, state.chatMode, state.agentName).interrupts || isStopCommand(text);
+		// In steer mode, single-word interim prefixes ("Stop", "Cancel", "Halt") must wait for the final so ordinary
+		// coding tasks like "Stop the server and rebuild" never falsely abort mid-sentence.
+		const hardStop =
+			!state.steerOnBargeIn ||
+			isAbortDirective(text) ||
+			(isFinal ? isStopCommand(text) : isUnambiguousInterimStop(text));
 		const cut = state.speaking && !utterance.cut;
-		const stop = state.busy && addressed && !utterance.stopped && !this.#heldStopped;
+		const stop = state.busy && addressed && hardStop && !utterance.stopped && !this.#heldStopped;
 		if (!cut && !stop) return;
 		utterance.cut ||= cut;
 		utterance.stopped ||= stop;
