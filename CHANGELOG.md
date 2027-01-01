@@ -1,3 +1,16 @@
+## [0.4.2]
+
+### Added
+
+- **For other plugins**: `speaking` in `contract.server.ts` has an agent know that a person talks with it by voice and hears its
+  answers, as in voice mode, for as long as the plugin holds it.
+
+### Fixed
+
+- **An answer's first sentence sounds like the rest.** With Qwen it was often said alone, in another pitch than what followed.
+  Now up to three sentences that are there are said together; the first sound comes as fast as before.
+- An English answer that begins with a short sentence is seldom begun in German any more with a German Qwen voice.
+
 ## [0.4.1] - 2027-01-01
 
 ### Added

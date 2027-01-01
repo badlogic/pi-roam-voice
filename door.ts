@@ -27,6 +27,7 @@ import {
 import { Listening } from "./listening.ts";
 import { voicePlugin } from "./plugin.ts";
 import { endsNow, ServiceState, type SpeechAddress, speakerOf, usableSpeech, withToken } from "./speech.ts";
+import { speaking } from "./spoken.ts";
 import { MOST, VoiceStore } from "./store.ts";
 import type { RoomCommand } from "./voice/protocol.ts";
 
@@ -128,6 +129,7 @@ export const DOOR: SpeechDoor = {
 	},
 	watching: async ({ session, conversation }, ctx) =>
 		(await ctx.get(Listening, { session, conversation: conversation ?? "" })).on,
+	speaking,
 	room: async (speech, room, person, ctx) => {
 		const address = await usableSpeech(ctx);
 		if (address === undefined) return undefined;

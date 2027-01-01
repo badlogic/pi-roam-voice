@@ -50,7 +50,7 @@ import {
 	type RoomMember,
 	type UtteranceEnd,
 } from "./protocol.ts";
-import { isStopCommand, SpeechChunker } from "./speech-text.ts";
+import { inOneGo, isStopCommand, SpeechChunker } from "./speech-text.ts";
 import { PendingTranscripts, voiceMessage } from "./transcripts.ts";
 
 /**
@@ -310,7 +310,7 @@ export class VoiceEngine {
 	/** Utterances asked for (the owner's) or started in the room, and not ended, with their give-up timers. */
 	readonly #outstanding = new Map<string, ReturnType<typeof setTimeout>>();
 	/** The owner's sentences not yet sent to the room (MAX_IN_ROOM are there), in order. */
-	readonly #unsent: { id: string; text: string }[] = [];
+	readonly #unsent: { id: string; answer: string; text: string }[] = [];
 	/** Each utterance's sample rate, from its `tts_start`. */
 	readonly #rates = new Map<string, number>();
 	/** Answers (by key) whose speech this browser no longer plays: talked over, tapped, superseded. */
@@ -1113,7 +1113,7 @@ export class VoiceEngine {
 				this.#before.set(answer.key, before - gone);
 				this.#sentenceIndex.set(answer.key, (this.#sentenceIndex.get(answer.key) ?? 0) + gone);
 			}
-			if (this.#producer()) for (const sentence of sentences) this.#enqueue(answer.key, sentence);
+			if (this.#producer() && sentences.length > 0) this.#enqueue(answer.key, sentences);
 			if (sentences.length > 0 || answer.done)
 				this.#log(`answer ${answer.key}: ${sentences.length} sentences queued${answer.done ? ", done" : ""}`);
 			if (answer.done) {
@@ -1175,18 +1175,19 @@ export class VoiceEngine {
 		return this.#playback.speaking || this.#outstanding.size > 0 || this.#unsent.length > 0;
 	}
 
-	/** Has the room say the `answer`'s next sentence (the owner's), under its stable ID. */
-	#enqueue(answer: string, text: string): void {
-		const index = this.#sentenceIndex.get(answer) ?? 0;
-		this.#sentenceIndex.set(answer, index + 1);
-		const id = `${answer}-${index}`;
-		// The room drops commands while it reconnects: a sentence asked for then is lost, not waited for (120 s).
-		if (this.#socket?.readyState !== WebSocket.OPEN) {
-			this.#log(`sentence ${id}: room not connected, skipped`);
-			return;
+	/** Has the room say the `answer`'s next sentences (the owner's), each under its stable ID. */
+	#enqueue(answer: string, texts: readonly string[]): void {
+		for (const text of texts) {
+			const index = this.#sentenceIndex.get(answer) ?? 0;
+			this.#sentenceIndex.set(answer, index + 1);
+			const id = `${answer}-${index}`;
+			// The room drops commands while it reconnects: a sentence asked for then is lost, not waited for (120 s).
+			if (this.#socket?.readyState !== WebSocket.OPEN) {
+				this.#log(`sentence ${id}: room not connected, skipped`);
+				continue;
+			}
+			this.#unsent.push({ id, answer, text });
 		}
-		this.#unsent.push({ id, text });
-		this.#sentences.set(id, text);
 		this.#sendSentences();
 		this.#update();
 	}
@@ -1194,14 +1195,20 @@ export class VoiceEngine {
 	/** Sends waiting sentences while the room holds fewer than MAX_IN_ROOM of them. */
 	#sendSentences(): void {
 		while (this.#outstanding.size < MAX_IN_ROOM) {
-			const next = this.#unsent.shift();
-			if (!next) return;
-			const { id, text } = next;
+			const first = this.#unsent[0];
+			if (!first) return;
+			const { id, answer } = first;
+			// Nothing is being said: what is there of the answer goes as one text, under the first sentence's ID.
+			const other = this.#unsent.findIndex((one) => one.answer !== answer);
+			const waiting = this.#unsent.slice(0, this.#outstanding.size > 0 ? 1 : other < 0 ? undefined : other);
+			const { count, text } = inOneGo(waiting.map((one) => one.text));
+			this.#unsent.splice(0, count);
+			this.#sentences.set(id, text);
 			this.#expect(id);
 			this.#send({ type: "speak", id, text });
 			this.#spoken.push({ text, at: Date.now() });
 			if (this.#spoken.length > SPOKEN_KEPT) this.#spoken.splice(0, this.#spoken.length - SPOKEN_KEPT);
-			this.#log(`sentence ${id}: ${text.length} chars, asked`);
+			this.#log(`sentence ${id}: ${text.length} chars, asked${count > 1 ? ` (${count} together)` : ""}`);
 		}
 	}
 

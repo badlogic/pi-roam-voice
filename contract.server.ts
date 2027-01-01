@@ -6,7 +6,7 @@
 // here): it opens the room itself, and has it speak as the service says. It checks no caller: whoever holds it admits
 // their own (as the game lab does: Play on the lab's robot) and tells the room who is talking.
 
-import type { Ctx, SessionId, Source, Watchable, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import type { Ctx, PersonId, SessionId, Source, Watchable, WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import type { Model, Setup, SpeechId } from "./contract.ts";
 import { voicePlugin } from "./plugin.ts";
@@ -51,6 +51,30 @@ export type SpeechDoor = {
 		at: { readonly session: SessionId; readonly conversation?: ConversationKey | undefined },
 		ctx: Ctx,
 	): Promise<Watchable<boolean>>;
+	/**
+	 * Since 0.4.2 (left out before, `undefined` there): has the agent of `conversation` know that `person` talks with it by
+	 * voice and hears its answers, as it does in voice mode, in `language` (a tag as `de`) when that isn't English. Call it
+	 * before the first message: it answers once the agent is told, or after 3 seconds, and it is told then as soon as its
+	 * worker is there.
+	 *
+	 * It is held, not set: until the answered call, or until `ctx` ends, whichever is first. `ctx` is that of the caller's
+	 * part that lasts as long as the talk (an `onLive`), never a request's; one that can't end is refused. Each holder and
+	 * the page's voice mode stand for themselves: it ends with the last. This plugin replaced and a worker that began anew
+	 * don't end it. `watching` doesn't count it.
+	 *
+	 * It acts for a person: the caller must have made sure that it is this person who talks, that they want it, and that it
+	 * releases when they stop or may no longer send there. Refused here: a person who may not send to the session's agent
+	 * as it begins.
+	 */
+	speaking?(
+		at: {
+			readonly session: SessionId;
+			readonly conversation: ConversationKey;
+			readonly person: PersonId;
+			readonly language?: string | undefined;
+		},
+		ctx: Ctx,
+	): Promise<() => void>;
 };
 
 /** The door, the voice plugin's one contribution; `undefined` while it isn't there. */

@@ -177,6 +177,13 @@ half a minute after its connection was lost; a page loaded again and an update o
 plugins open through the door don't count. It tells whoever holds the door that somebody has the microphone on there, not
 who. On an older version of this plugin `watching` is `undefined`.
 
+`speaking({ session, conversation, person, language? }, ctx)` (since 0.4.2) has the agent of a conversation know that
+`person` talks with it by voice and hears its answers, with the same instructions as in voice mode. It answers a function
+that ends it; it also ends with `ctx`, so give it the ctx of the part that lasts as long as the talk. Each holder and the
+page's voice mode stand for themselves: it ends with the last. It refuses a person who may not send to the session's
+agent; that it is this person who talks, and that it ends when they stop or may no longer send, is the caller's to see to.
+`watching` doesn't count it. On an older version `speaking` is `undefined`.
+
 ## Design
 
 - **Its own speech server is a process of the Pi's server** (`own-process.ts`), never of a session's worker, held from the
@@ -214,7 +221,7 @@ who. On an older version of this plugin `watching` is `undefined`.
 | File | What |
 | --- | --- |
 | `contract.ts` | the Speech service kind, the speech service tools, `VoiceService`, `VoiceMode`, the preferences, the routes |
-| `contract.server.ts`, `door.ts` | speech for other plugins' server code: `at`, `look`, `give`, `room`, `watching` |
+| `contract.server.ts`, `door.ts` | speech for other plugins' server code: `at`, `look`, `give`, `room`, `watching`, `speaking` |
 | `store.ts` | the speech service's address and token handle, whether it runs on this machine, what is downloaded, what speaks, and what ends an utterance |
 | `server-check.ts` | whether a pi-speech, new enough, answers at an address |
 | `own-process.ts`, `own-speech.ts` | the plugin's own speech server: kept running, its download followed |
@@ -226,6 +233,7 @@ who. On an older version of this plugin `watching` is `undefined`.
 | `speech.ts` | the kind's server, the service's voices, the token drop, `VoiceService` |
 | `bridge.ts` | the voice room's socket, bridged to the service's `/room` |
 | `listening.ts` | where voice mode or dictation is on now, for other plugins |
+| `spoken.ts` | whom other plugins talk with by voice, told to the session's worker |
 | `routes.ts` | a voice's sample, the voice log, the token drop's address |
 | `page-log.ts` | the page's voice log in the server's log |
 | `worker.ts` | `VoiceMode` on the session's worker, the `voice` prompt section and the agents' tools |

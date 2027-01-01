@@ -101,6 +101,24 @@ export class SpeechChunker {
 	}
 }
 
+/** How much of an answer the room says in one go (`speech/crates/server/src/natural.rs`, `PIECE_SENTENCES` and `_CHARS`). */
+const GO_SENTENCES = 3;
+const GO_CHARS = 320;
+
+/**
+ * How many of an answer's waiting `sentences` are said as one text, and that text. The room begins with what comes first,
+ * so the first sentence of several that are there would be said alone, and a short one alone sounds unlike the rest.
+ */
+export function inOneGo(sentences: readonly string[]): { readonly count: number; readonly text: string } {
+	let [count, text] = [0, ""];
+	for (const sentence of sentences.slice(0, GO_SENTENCES)) {
+		const more = `${text}${/[\p{L}\p{N}]$/u.test(text) ? "." : ""}${text === "" ? "" : " "}${sentence}`;
+		if (count > 0 && more.length > GO_CHARS) break;
+		[count, text] = [count + 1, more];
+	}
+	return { count, text };
+}
+
 /** Utterances that stop the agent and its speech instead of being sent. */
 const STOP = new Set([
 	"stop",

@@ -22,6 +22,7 @@ import { serveOwnSpeech } from "./own-speech.ts";
 import { voicePlugin } from "./plugin.ts";
 import { serveRoutes } from "./routes.ts";
 import { serveSpeech } from "./speech.ts";
+import { serveSpoken } from "./spoken.ts";
 import { serveStore } from "./store.ts";
 
 /** The switches off, per speech service tools thing. */
@@ -35,6 +36,7 @@ export default defineFacet((host, self) => {
 	serveDoor(host);
 	serveBridge(host);
 	serveListening(host);
+	serveSpoken(host);
 	serveRoutes(host);
 	self.contribute(SpeechDoors, DOOR);
 	self.contribute(Preferences, [VoicePreference, SpeakingPreference, PausePreference, LongestPreference]);

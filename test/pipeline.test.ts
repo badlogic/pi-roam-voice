@@ -13,7 +13,7 @@ import { bargeInPhase, endNow } from "../voice/policy.ts";
 import { parseRoomFrame } from "../voice/protocol.ts";
 import { Resampler } from "../voice/resample.ts";
 import { Lateness, Reserve } from "../voice/reserve.ts";
-import { isStopCommand, SpeechChunker, speakable } from "../voice/speech-text.ts";
+import { inOneGo, isStopCommand, SpeechChunker, speakable } from "../voice/speech-text.ts";
 import { PendingTranscripts, type TranscriptTarget } from "../voice/transcripts.ts";
 
 /** Waits until `check` holds (every 25 ms, at most 5 s). */
@@ -24,6 +24,20 @@ async function poll(check: () => boolean | Promise<boolean>, what = "condition")
 		await new Promise((resolve) => setTimeout(resolve, 25));
 	}
 }
+
+describe("what the room says in one go", () => {
+	it("is up to three sentences that are there, as long as they are short enough", () => {
+		assert.deepEqual(inOneGo(["Done."]), { count: 1, text: "Done." });
+		assert.deepEqual(inOneGo(["Done.", "It works", "Try it.", "Now."]), {
+			count: 3,
+			text: "Done. It works. Try it.",
+		});
+		const long = `${"word ".repeat(50)}end.`;
+		assert.deepEqual(inOneGo(["Done.", long, long]), { count: 2, text: `Done. ${long}` });
+		assert.deepEqual(inOneGo([`${long} ${long}`, "Done."]).count, 1, "a long one goes alone");
+		assert.deepEqual(inOneGo([]), { count: 0, text: "" });
+	});
+});
 
 describe("voice speech text", () => {
 	it("reads streaming Markdown sentence by sentence, without code blocks, tables or syntax", () => {
