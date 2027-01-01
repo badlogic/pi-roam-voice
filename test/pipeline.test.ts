@@ -56,11 +56,73 @@ describe("voice speech text", () => {
 		assert.equal(speakable("| x |"), "");
 	});
 
-	it("recognizes stop commands, not sentences containing stop", () => {
-		for (const text of ["Stop.", "stop it", "OK, stop!", "Never mind", "Be quiet."])
+	it("recognizes stop commands across all 9 supported languages, not sentences containing stop", () => {
+		for (const text of [
+			"Stop.",
+			"stop it",
+			"OK, stop!",
+			"okay stop now",
+			"no, stop",
+			"abort now",
+			"Never mind",
+			"Be quiet.",
+			"Stopp!",
+			"Stopp abbrechen",
+			"bitte stopp jetzt",
+			"sofort stopp",
+			"Nein, stopp!",
+			"Halt!",
+			"halt an",
+			"Halt sofort!",
+			"Abbrechen.",
+			"Abbruch bitte",
+			"Hör auf!",
+			"Bitte hör auf",
+			"Lass das",
+			"sei leise",
+			"sei ruhig",
+			"Ruhe",
+			"Vergiss es.",
+			"Para!",
+			"Para por favor.",
+			"Basta",
+			"Arrête!",
+			"Laisse tomber.",
+			"Fermati!",
+			"Chega.",
+			"Pare por favor",
+			"Стоп!",
+			"Хватит",
+			"Отмена",
+			"ストップ",
+			"やめてください",
+			"もういい",
+			"멈춰!",
+			"그만해",
+		])
 			assert(isStopCommand(text), text);
-		for (const text of ["Stop the server and restart it.", "Don't stop", "stopwatch"])
+		for (const text of [
+			"Stop the server and restart it.",
+			"Don't stop",
+			"stopwatch",
+			"ruhig",
+			"Ruhig weitermachen",
+			"いいよ",
+			"Cancel the old timer in engine.ts",
+			"Halt den Container an und starte ihn neu",
+			"Bitte stopp den alten Prozess auf Port 8080",
+			"Para el servidor y reinicia",
+			"Arrête le serveur maintenant",
+		])
 			assert(!isStopCommand(text), text);
+	});
+
+	it("skips complete and streaming table rows containing sentence punctuation", () => {
+		const chunker = new SpeechChunker();
+		assert.deepEqual(chunker.push("Done.\n| File | Fixed bug. Next col |\nAfter table.\n", true), [
+			"Done.",
+			"After table.",
+		]);
 	});
 });
 
