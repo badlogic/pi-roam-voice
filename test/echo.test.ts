@@ -159,7 +159,7 @@ describe("the microphone at the start of the agent's speech", () => {
 describe("a piece in the middle of something", () => {
 	const setup = (context: TestContext) => {
 		context.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-		const released: { text: string; stopped: boolean }[] = [];
+		const released: { text: string; stopped: boolean; cut: boolean }[] = [];
 		const interruption = new Interruption({
 			state: () => ({ busy: false, speaking: false, chatMode: false, agentName: undefined, said: () => [] }),
 			cutSpeech: () => {},
@@ -194,7 +194,7 @@ describe("a piece in the middle of something", () => {
 			wait(10_000 - silence * 1000 - 5);
 			assert.deepEqual(released.splice(0), [], `${silence}`);
 			wait(10);
-			assert.deepEqual(released.splice(0), [{ text: "Und dann", stopped: false }], `${silence}`);
+			assert.deepEqual(released.splice(0), [{ text: "Und dann", stopped: false, cut: false }], `${silence}`);
 		}
 	});
 
@@ -212,7 +212,7 @@ describe("a piece in the middle of something", () => {
 		wait(8000);
 		say("", false, 1.06);
 		wait(1100);
-		assert.deepEqual(released, [{ text: "I want the", stopped: false }]);
+		assert.deepEqual(released, [{ text: "I want the", stopped: false, cut: false }]);
 	});
 
 	it("adds up over several pieces, each with its own wait", (context) => {

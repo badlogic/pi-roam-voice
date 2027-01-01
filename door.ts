@@ -29,6 +29,8 @@ import { voicePlugin } from "./plugin.ts";
 import { endsNow, ServiceState, type SpeechAddress, speakerOf, usableSpeech, withToken } from "./speech.ts";
 import { speaking } from "./spoken.ts";
 import { MOST, VoiceStore } from "./store.ts";
+import { openTalk, sayOnce } from "./talk.ts";
+import { endNow } from "./voice/policy.ts";
 import type { RoomCommand } from "./voice/protocol.ts";
 
 /** How long a new Speech service waits for the server to start before it speaks as Global's. */
@@ -38,7 +40,9 @@ const START_MS = 30_000;
 type Open = {
 	readonly socket: WebSocket;
 	readonly speech: SpeechId;
-	readonly language: string;
+	language: string;
+	/** What it says is heard just now (`steerRoom`): a pause alone ends an utterance meanwhile. */
+	isHeard: boolean;
 	readonly told: Map<string, string>;
 };
 const open = new Set<Open>();
@@ -54,9 +58,23 @@ function tell({ socket, told }: Open, command: RoomCommand): void {
 /** Has `room` listen and speak as this Pi and its service say now. */
 function configure(room: Open, voices: Voices | null, speaker: Speaker | null, ends: Ends): void {
 	// Who opened it has no settings of a person for the pauses.
-	tell(room, { type: "vad", ...endOf(ends, DEFAULT_PAUSE, MAX_PAUSE) });
+	tell(room, { type: "vad", ...endNow(endOf(ends, DEFAULT_PAUSE, MAX_PAUSE), room.isHeard) });
 	const as = resolved(voices, speaker, { speed: DEFAULT_SPEED, language: room.language });
 	if (as.voice !== "") tell(room, { type: "config", ...as });
+}
+
+/** How each room is configured now: its voices, whose voice, and what ends an utterance. */
+let latest:
+	| { readonly voices: Voices | null; readonly speaker: (speech: SpeechId) => Speaker | null; readonly ends: Ends }
+	| undefined;
+
+/** Has the door's room at `socket` speak another language, or know whether what it says is heard just now. */
+export function steerRoom(socket: WebSocket, now: { readonly language?: string; readonly isHeard?: boolean }): void {
+	const room = [...open].find((one) => one.socket === socket);
+	if (room === undefined || latest === undefined) return;
+	room.language = now.language ?? room.language;
+	room.isHeard = now.isHeard ?? room.isHeard;
+	configure(room, latest.voices, latest.speaker(room.speech), latest.ends);
 }
 
 /** Serves the door on `host`, and keeps the rooms it opened speaking as chosen. */
@@ -75,7 +93,12 @@ export function serveDoor(host: FacetHost<PiRoamPrincipal>): void {
 		self.onLive(async (ctx) => {
 			for (;;) {
 				const at = now.value;
-				for (const room of open) configure(room, at.voices, speakerOf(at.rows, room.speech, at.pi), at.ends);
+				latest = {
+					voices: at.voices,
+					speaker: (speech) => speakerOf(at.rows, speech, at.pi),
+					ends: at.ends,
+				};
+				for (const room of open) configure(room, latest.voices, latest.speaker(room.speech), latest.ends);
 				await until(now, (next) => next !== at, ctx);
 			}
 		});
@@ -130,13 +153,15 @@ export const DOOR: SpeechDoor = {
 	watching: async ({ session, conversation }, ctx) =>
 		(await ctx.get(Listening, { session, conversation: conversation ?? "" })).on,
 	speaking,
+	talk: openTalk,
+	say: sayOnce,
 	room: async (speech, room, person, ctx) => {
 		const address = await usableSpeech(ctx);
 		if (address === undefined) return undefined;
 		const socket = await openRoom(address, room, person, ctx);
 		const { voices, speaker } = await speakingAt(speech, ctx);
 		const store = await ctx.get(VoiceStore, {});
-		const one: Open = { socket, speech, language: person.language, told: new Map() };
+		const one: Open = { socket, speech, language: person.language, isHeard: false, told: new Map() };
 		open.add(one);
 		socket.addEventListener("close", () => open.delete(one));
 		const ends = (await store.endings.all.page({}, 1, ctx)).items[0]?.ends ?? "pause";

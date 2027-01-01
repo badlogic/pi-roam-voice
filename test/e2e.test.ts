@@ -49,6 +49,7 @@ import {
 	SAMPLE_TEXT,
 	SpeakerAt,
 	SpeechKind,
+	Spoken,
 	TRANSCRIPT_PATH,
 	VOICE_PATH,
 	VoiceService,
@@ -560,6 +561,61 @@ describe("a person's voice room", () => {
 			await until(here, (on) => !on, within("the page is gone", ctx));
 			assert.ok(Date.now() - closed < 7000, String(Date.now() - closed));
 			await watch.stop();
+		}, context);
+	});
+
+	it("is held for another plugin: its words go out, one talk a conversation, until the page talks or its caller ends", async () => {
+		const door = (await t.host.registry(SpeechDoors, context)).value!;
+		const sent: string[] = [];
+		const ended: string[] = [];
+		let played = 0;
+		const start = {
+			session,
+			conversation: CONVERSATION,
+			person: anna.person,
+			send: async (text: string) => void sent.push(text),
+			play: (_rate: number, samples: Uint8Array) => {
+				played += samples.length;
+			},
+			hush: () => {},
+			phase: () => {},
+			words: () => {},
+			ended: (why: string) => void ended.push(why),
+		};
+		await t.host.root(async (ctx) => {
+			const spoken = await ctx.get(Spoken, { session, conversation: CONVERSATION });
+			const watching = await door.watching!({ session }, ctx);
+			assert.equal(await door.talk!({ ...start, person: leo.person }, ctx), "mayNot");
+			const talk = await door.talk!(start, ctx);
+			assert.ok(typeof talk === "object", String(talk));
+			assert.deepEqual([spoken.on.value, watching.value], [true, false], "the agent is told; it is not the page's");
+			assert.equal(await door.talk!(start, ctx), "taken");
+			talk.hear(new Uint8Array(640));
+			for (let n = 0; sent.length === 0 && n < 100; n++) await new Promise((resolve) => setTimeout(resolve, 20));
+			assert.deepEqual(sent, ["hello there"]);
+			talk.say("Hello. I am here.");
+			for (let n = 0; played === 0 && n < 100; n++) await new Promise((resolve) => setTimeout(resolve, 20));
+			assert.ok(played > 0, "it is heard");
+			const page = await room(anna);
+			for (let n = 0; ended.length === 0 && n < 100; n++) await new Promise((resolve) => setTimeout(resolve, 20));
+			assert.deepEqual(ended, ["page"]);
+			assert.equal(await door.talk!(start, ctx), "page");
+			assert.equal(await door.say!({ ...start, markdown: "Hello." }, ctx), undefined);
+			page.socket.close(OFF_CODE, "off");
+			await until(watching, (on) => !on, within("the page is off", ctx));
+			await until(spoken.on, (on) => !on, within("the agent is told no more", ctx));
+			played = 0;
+			assert.ok((await door.say!({ ...start, markdown: "Hello." }, ctx)) !== undefined);
+			for (let n = 0; played === 0 && n < 100; n++) await new Promise((resolve) => setTimeout(resolve, 20));
+			assert.ok(played > 0, "said without a talk");
+			await t.host.root(async (other) => {
+				assert.equal(typeof (await door.talk!(start, other)), "object");
+			}, context);
+			await until(spoken.on, (on) => !on, within("its caller ended", ctx));
+			assert.deepEqual(ended, ["page"], "and is told nothing");
+			const last = await door.talk!(start, ctx);
+			assert.ok(typeof last === "object", "the conversation is free again");
+			last.close();
 		}, context);
 	});
 

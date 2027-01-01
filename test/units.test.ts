@@ -285,7 +285,11 @@ describe("the agent's echo", () => {
 		interruption.speechStart();
 		speaking = false;
 		now = 1000;
-		assert.deepEqual(interruption.final("The voice sub agent is still public."), { text: undefined, stopped: false });
+		assert.deepEqual(interruption.final("The voice sub agent is still public."), {
+			text: undefined,
+			stopped: false,
+			cut: false,
+		});
 		// Long after: an utterance that never overlapped the speech is the person's, whatever its words.
 		echoing = false;
 		interruption.speechStart();

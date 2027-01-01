@@ -382,7 +382,7 @@ describe("voice interruption by words", () => {
 			interruption.tick();
 			interruption.interim("Hmm.");
 			assert.deepEqual(did, [], final);
-			assert.deepEqual(interruption.final(final), { text: undefined, stopped: false }, final);
+			assert.deepEqual(interruption.final(final), { text: undefined, stopped: false, cut: false }, final);
 			assert.deepEqual(did, ["drop stream"], final);
 		}
 	});
@@ -399,6 +399,7 @@ describe("voice interruption by words", () => {
 		assert.deepEqual(interruption.final("Wait, use the other file."), {
 			text: "Wait, use the other file.",
 			stopped: true,
+			cut: true,
 		});
 		assert.deepEqual(did, ["cut speech", "stop run"]);
 	});
@@ -416,7 +417,11 @@ describe("voice interruption by words", () => {
 		const { interruption, did } = setup();
 		interruption.trigger();
 		interruption.speechStart();
-		assert.deepEqual(interruption.final("No, the other one."), { text: "No, the other one.", stopped: true });
+		assert.deepEqual(interruption.final("No, the other one."), {
+			text: "No, the other one.",
+			stopped: true,
+			cut: true,
+		});
 		assert.deepEqual(did, ["cut speech", "stop run"]);
 	});
 
@@ -429,12 +434,14 @@ describe("voice interruption by words", () => {
 		assert.deepEqual(interruption.final("First I want you to look at the logs,"), {
 			text: undefined,
 			stopped: false,
+			cut: false,
 		});
 		// The second half's words belong to the second utterance; nothing ran for the first, nothing is stopped.
 		interruption.interim("and then");
 		assert.deepEqual(interruption.final("and then restart it."), {
 			text: "First I want you to look at the logs, and then restart it.",
 			stopped: false,
+			cut: false,
 		});
 		assert.deepEqual(did, []);
 		// While the agent works: the first half stops it once, the second half does not stop again.
@@ -442,24 +449,25 @@ describe("voice interruption by words", () => {
 		interruption.speechStart();
 		interruption.interim("No wait");
 		interruption.speechStart();
-		assert.deepEqual(interruption.final("No wait, not that one."), { text: undefined, stopped: false });
+		assert.deepEqual(interruption.final("No wait, not that one."), { text: undefined, stopped: false, cut: false });
 		interruption.interim("Use the other");
 		assert.deepEqual(interruption.final("Use the other file."), {
 			text: "No wait, not that one. Use the other file.",
 			stopped: true,
+			cut: false,
 		});
 		assert.deepEqual(did, ["stop run"]);
 		// A held half whose continuation is noise goes alone.
 		interruption.speechStart();
 		interruption.speechStart();
-		assert.deepEqual(interruption.final("Check the build."), { text: undefined, stopped: false });
-		assert.deepEqual(interruption.final(""), { text: "Check the build.", stopped: true });
+		assert.deepEqual(interruption.final("Check the build."), { text: undefined, stopped: false, cut: false });
+		assert.deepEqual(interruption.final(""), { text: "Check the build.", stopped: true, cut: false });
 	});
 
 	it("forgets the utterances in progress when the room's connection ends, returning what was held", () => {
 		const { interruption, did, advance } = setup();
 		interruption.trigger();
-		assert.deepEqual(interruption.reset(), { text: undefined, stopped: false });
+		assert.deepEqual(interruption.reset(), { text: undefined, stopped: false, cut: false });
 		advance(CANDIDATE_START_MS * 2);
 		interruption.tick();
 		assert.deepEqual(did, []);
@@ -467,7 +475,7 @@ describe("voice interruption by words", () => {
 		interruption.speechStart();
 		interruption.speechStart();
 		interruption.final("Keep this.");
-		assert.deepEqual(interruption.reset(), { text: "Keep this.", stopped: true });
+		assert.deepEqual(interruption.reset(), { text: "Keep this.", stopped: true, cut: true });
 	});
 });
 

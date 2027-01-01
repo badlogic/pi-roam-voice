@@ -1,3 +1,14 @@
+## [0.4.3]
+
+### Added
+
+- **For other plugins**: `talk` in `contract.server.ts` runs a whole conversation by voice between a person and a session's agent,
+  by the same rules as voice mode; the plugin hears, plays and shows. `say` says a text once.
+
+### Fixed
+
+- "Stop", said while an answer is read whose run is over already, ends the reading and is no longer sent as a message.
+
 ## [0.4.2] - 2027-01-01
 
 ### Added

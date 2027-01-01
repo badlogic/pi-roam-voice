@@ -31,9 +31,8 @@
 
 import { type Watchable, withAbortSignal } from "@earendil-works/pi-roam/v1";
 import type { Action, ConversationView } from "@earendil-works/pi-roam/v1/web";
-import { responses } from "./answers.ts";
 import { BargeInDetector, type BargeInPhase, Pcm16kResampler } from "./barge-in.ts";
-import { ECHO_TAIL_MS, Interruption } from "./interruption.ts";
+import { ECHO_TAIL_MS, Interruption, type Said, takeWords } from "./interruption.ts";
 import { SpeechPlayback } from "./playback.ts";
 import { bargeInPhase, ECHO_END_MS, echoCancellationFor, endNow } from "./policy.ts";
 import {
@@ -50,8 +49,8 @@ import {
 	type RoomMember,
 	type UtteranceEnd,
 } from "./protocol.ts";
-import { inOneGo, isStopCommand, SpeechChunker } from "./speech-text.ts";
-import { PendingTranscripts, voiceMessage } from "./transcripts.ts";
+import { Reading, type ReadSoFar } from "./reading.ts";
+import { PendingTranscripts } from "./transcripts.ts";
 
 /**
  * `preparing`: an answer's speech is asked for and nothing plays yet; `speaking`: the speech stream is open;
@@ -142,18 +141,8 @@ const micAudioConstraints = (echoCancellation: boolean): ExtendedMicAudioConstra
 const LEVELS_MS = 1000;
 /** How often while nothing louder than the floor is heard and nothing plays. */
 const QUIET_LEVELS_MS = 10_000;
-/** A sentence whose speech has not ended this long after it was asked for is given up (the room queues them). */
-const SPEAK_TIMEOUT_MS = 120_000;
-/**
- * How many of the owner's sentences wait in the room at a time; the rest wait here. The room refuses more than 32
- * pending, and an answer committed at once can bring more: each refused sentence was a gap in the speech.
- */
-const MAX_IN_ROOM = 8;
 /** How long `AudioContext.resume()` may take before the audio counts as blocked (it stays pending without a gesture). */
 const RESUME_WAIT_MS = 1500;
-/** How long, and how many of, the sentences asked of the room count for the echo check. */
-const SPOKEN_KEPT_MS = 60_000;
-const SPOKEN_KEPT = 40;
 /** How long the last transcript and a passing error stay visible. */
 const HEARD_MS = 5000;
 const ERROR_MS = 8000;
@@ -163,19 +152,6 @@ const UNSET_CODE = 1013;
 const UNSET_RETRY_MS = 10_000;
 /** Events kept while the server cannot be reached; older ones are dropped (and counted). */
 const LOG_BUFFER = 500;
-/** How many answer keys `#skip` and `#silenced` keep: older answers are below the baseline or done anyway. */
-const KEPT_ANSWERS = 200;
-
-/** Adds `key` to `set`, dropping the oldest beyond KEPT_ANSWERS (a Set keeps insertion order). */
-function remember(set: Set<string>, key: string): void {
-	set.delete(key);
-	set.add(key);
-	for (const old of set) {
-		if (set.size <= KEPT_ANSWERS) break;
-		set.delete(old);
-	}
-}
-
 /** A function, so that TypeScript does not keep a state narrowed across an `await`. */
 const isRunning = (context: AudioContext): boolean => context.state === "running";
 
@@ -194,24 +170,11 @@ export function microphoneError(error: unknown): string {
 }
 
 /** What was there when voice mode started (never read): answers up to this entry, and the one streaming then. */
-type Baseline = { entry: number; live: string | undefined };
-
-function baselineOf(view: ConversationView): Baseline {
-	let entry = -1;
-	for (const record of view.entries) entry = Math.max(entry, record.id);
-	return { entry, live: responses(view).find((answer) => !answer.done)?.key };
-}
-
 /** How an engine was left, for the next one of its conversation: which answers it had read, and how far. */
-export type Left = {
+export type Left = ReadSoFar & {
 	/** When (ms): only what was left a moment ago is gone on with. */
 	readonly at: number;
 	readonly muted: boolean;
-	readonly baseline: { readonly entry: number; readonly live?: string | undefined } | undefined;
-	/** The answers read to their end, or not to be read. */
-	readonly read: readonly string[];
-	/** The answers begun, each with how many of its sentences were heard whole. */
-	readonly begun: readonly (readonly [answer: string, sentences: number])[];
 };
 
 /** How long after it was left an answer is gone on with. */
@@ -272,7 +235,7 @@ export class VoiceEngine {
 				chatMode: chat?.chatMode ?? false,
 				agentName: chat?.agentName,
 				said: () => this.#recentAnswers(),
-				sounded: () => this.#sounded,
+				sounded: () => this.#reading.sounded,
 			};
 		},
 		cutSpeech: () => this.#muteCurrent("barge-in", true),
@@ -285,40 +248,26 @@ export class VoiceEngine {
 			this.#send({ type: "reset" });
 			this.#update();
 		},
-		release: ({ text, stopped }) => this.#deliver(text, stopped),
+		release: (held) => this.#deliver(held),
 		log: (message) => this.#log(message),
 	});
 	/** When the agent's speech last started or ended playing (its echo's tail is measured from it). */
 	#spokeAt = 0;
-	/** The sentences asked of the room lately, with when (the echo check's words). */
-	readonly #spoken: { text: string; at: number }[] = [];
-	/** The sentences played lately, and when: from their first audio on (`isShortEcho`). */
-	readonly #sounded: { id: string; text: string; from: number; to: number | undefined }[] = [];
 	/** pibot's `ignoreMicUntil`. */
 	#ignoreMicUntil = 0;
 	#busy = false;
 	/** A tool runs now (`pi.live`'s tool round): the face works. */
 	#working = false;
-	/** Each sentence asked for, by its utterance id, until it was said. */
-	readonly #sentences = new Map<string, string>();
 	#userSpeaking = false;
-	/** Answers never to read: those present when voice mode started, finished ones, and those talked over. */
-	readonly #skip = new Set<string>();
-	readonly #chunkers = new Map<string, SpeechChunker>();
-	/** Taken from the view when voice mode starts, or from its first view when it had none then. */
-	#baseline: Baseline | undefined;
-	/** Utterances asked for (the owner's) or started in the room, and not ended, with their give-up timers. */
-	readonly #outstanding = new Map<string, ReturnType<typeof setTimeout>>();
-	/** The owner's sentences not yet sent to the room (MAX_IN_ROOM are there), in order. */
-	readonly #unsent: { id: string; answer: string; text: string }[] = [];
+	/** What is read aloud of the answers. */
+	readonly #reading = new Reading({
+		send: (command) => this.#send(command),
+		isOpen: () => this.#socket?.readyState === WebSocket.OPEN,
+		gaveUp: (id) => this.#onSpeechEnd(id, "failed"),
+		log: (message) => this.#log(message),
+	});
 	/** Each utterance's sample rate, from its `tts_start`. */
 	readonly #rates = new Map<string, number>();
-	/** Answers (by key) whose speech this browser no longer plays: talked over, tapped, superseded. */
-	readonly #silenced = new Set<string>();
-	/** The next sentence number per answer (the owner's utterance IDs). */
-	readonly #sentenceIndex = new Map<string, number>();
-	/** The sentences of an answer another engine had read already: left out. */
-	readonly #before = new Map<string, number>();
 	/** It goes on with answers, once the room can take their sentences. */
 	#resuming = false;
 	/** The room's people, and who of them is talking now. */
@@ -418,7 +367,7 @@ export class VoiceEngine {
 		this.#chat = chat;
 		this.#settings = settings;
 		this.#onChange = onChange;
-		this.#baseline = { entry: -1, live: undefined };
+		this.#reading.baseline = { entry: -1, live: undefined };
 		this.rebind();
 		this.#update();
 	}
@@ -512,20 +461,16 @@ export class VoiceEngine {
 		this.audioBlocked = false;
 		this.#muted = left?.muted ?? false;
 		this.#set("connecting");
-		this.#baseline = undefined;
-		this.#skip.clear();
-		this.#before.clear();
+		this.#reading.begin();
 		this.#resuming = false;
 		const view = this.#currentView();
 		if (left?.baseline !== undefined && Date.now() - left.at < LEFT_MS) {
-			this.#baseline = { entry: left.baseline.entry, live: left.baseline.live };
+			this.#reading.resume(left);
 			this.#resuming = true;
-			for (const answer of left.read) this.#skip.add(answer);
-			for (const [answer, sentences] of left.begun) this.#before.set(answer, sentences);
 			this.#log(
 				`goes on where it was left: ${left.begun.map(([answer, count]) => `${answer} after ${count}`).join(", ")}`,
 			);
-		} else if (view) this.#prime(view, "at start");
+		} else if (view) this.#reading.prime(view, "at start");
 		this.#log(`start: view ${view ? "present" : "absent"}`);
 		addEventListener("pagehide", this.#onHide);
 		document.addEventListener("visibilitychange", this.#onHide);
@@ -575,27 +520,7 @@ export class VoiceEngine {
 	/** How it is left now, for the next engine of the conversation (`start`); nothing while it is off. */
 	left(): Left | undefined {
 		if (!this.#running) return undefined;
-		const now = Date.now();
-		const begun = new Map<string, number>();
-		const answerOf = (id: string) => id.slice(0, id.lastIndexOf("-"));
-		// What waits, is made, or still sounds.
-		const open = [...this.#outstanding.keys(), ...this.#unsent.map(({ id }) => id)];
-		for (const { id, to } of this.#sounded) if (to === undefined || to > now) open.push(id);
-		for (const answer of [...open.map(answerOf), ...this.#chunkers.keys()])
-			if (!this.#silenced.has(answer))
-				begun.set(answer, this.#sentenceIndex.get(answer) ?? Number.POSITIVE_INFINITY);
-		for (const id of open) {
-			const answer = answerOf(id);
-			const index = Number(id.slice(id.lastIndexOf("-") + 1));
-			if (begun.has(answer)) begun.set(answer, Math.min(begun.get(answer)!, index));
-		}
-		return {
-			at: now,
-			muted: this.#muted,
-			baseline: this.#baseline,
-			read: [...this.#skip].filter((answer) => !begun.has(answer)),
-			begun: [...begun].filter(([, sentences]) => Number.isFinite(sentences)),
-		};
+		return { ...this.#reading.left(), at: Date.now(), muted: this.#muted };
 	}
 
 	/** `leaving`: it is suspended, or taken over by another engine, not turned off. */
@@ -694,13 +619,9 @@ export class VoiceEngine {
 		this.#micAudioContext = undefined;
 		void this.#wakeLock?.release().catch(() => {});
 		this.#wakeLock = undefined;
-		this.#skip.clear();
-		this.#chunkers.clear();
-		this.#silenced.clear();
-		this.#sentenceIndex.clear();
+		this.#reading.forget();
 		this.#members.clear();
 		this.#talking.clear();
-		this.#baseline = undefined;
 		this.#userSpeaking = false;
 		this.#busy = false;
 		this.#bargeInDetector.resetStreaming();
@@ -882,25 +803,10 @@ export class VoiceEngine {
 		const audio = parseRoomFrame(frame);
 		if (!audio) return;
 		if (audio.kind === HUMAN_AUDIO) this.#playback.pushHumanAudio(audio.id, audio.pcm, HUMAN_RATE);
-		else if (audio.kind === AGENT_AUDIO && this.#outstanding.has(audio.id) && !this.#isSilenced(audio.id)) {
-			this.#sounds(audio.id);
+		else if (audio.kind === AGENT_AUDIO && this.#reading.isHeard(audio.id)) {
+			this.#reading.sounds(audio.id, Date.now() + this.#playback.leftMs);
 			this.#playback.pushPcmAudio(audio.pcm, this.#rates.get(audio.id));
 		}
-	}
-
-	/** The first audio of a sentence arrived: notes when it will sound. */
-	#sounds(id: string): void {
-		if (this.#sounded.some((one) => one.id === id)) return;
-		const text = this.#sentences.get(id);
-		if (text === undefined) return;
-		this.#sounded.push({ id, text, from: Date.now() + this.#playback.leftMs, to: undefined });
-		if (this.#sounded.length > SPOKEN_KEPT) this.#sounded.shift();
-	}
-
-	/** The answer an utterance ID belongs to (`<answer>-<index>`), if it is one of ours. */
-	#isSilenced(id: string): boolean {
-		const dash = id.lastIndexOf("-");
-		return dash > 0 && this.#silenced.has(id.slice(0, dash));
 	}
 
 	#onEvent(event: RoomEvent): void {
@@ -961,7 +867,7 @@ export class VoiceEngine {
 			// Words, or nothing: noise and the agent's own speech heard back are never sent; a final the next utterance
 			// already follows waits for it (interruption.ts).
 			const message = this.#interruption.final(text, event.unfinished, event.silence);
-			if (message.text) this.#deliver(message.text, message.stopped);
+			if (message.text) this.#deliver({ ...message, text: message.text });
 		}
 		this.#update();
 	}
@@ -969,32 +875,31 @@ export class VoiceEngine {
 	/** Forgets the utterances in progress; what was held of them is still this person's message. */
 	#forgetUtterances(): void {
 		const held = this.#interruption.reset();
-		if (held.text) this.#deliver(held.text, held.stopped);
+		if (held.text) this.#deliver({ ...held, text: held.text });
 	}
 
 	/** A final transcript with words: a stop command, or this person's message. */
-	#deliver(text: string, stopped: boolean): void {
-		this.#hear(text);
-		// "Stop" whose interim already stopped the agent is still a stop, not a message.
-		if (isStopCommand(text) && (stopped || this.#busy || this.#speaking())) {
-			this.#log("stop command: stopping");
-			this.#muteCurrent("stop command");
-			void this.#chat()
-				?.stop()
-				.then(({ restored }) =>
-					this.#log(restored.length > 0 ? `stopped; ${restored.length} queued message(s) withdrawn` : "stopped"),
-				)
-				.catch((error: unknown) => this.#report(`Stop failed: ${messageOf(error)}`));
-			return;
-		}
+	#deliver(said: Said): void {
+		this.#hear(said.text);
 		const chat = this.#chat();
-		const message = voiceMessage(text, chat?.chatMode ?? false, chat?.agentName);
-		// What Pi was saying is superseded by a message for Pi (in chat mode, people talking with each other leave Pi
-		// be).
-		if (message.interrupts) this.#muteCurrent("new message");
-		// Talking to Pi interrupts, as in a conversation: a busy run is stopped before the first such message (unless
-		// its words stopped it already), so it is answered now. Work handed to a doer subagent keeps going.
-		this.#transcripts.push(message.text, message.interrupts && !stopped);
+		takeWords(said, {
+			isActive: this.#busy || this.#speaking(),
+			chatMode: chat?.chatMode ?? false,
+			agentName: chat?.agentName,
+			cut: (reason) => this.#muteCurrent(reason),
+			stop: () => {
+				this.#log("stop command: stopping");
+				void chat
+					?.stop()
+					.then(({ restored }) =>
+						this.#log(
+							restored.length > 0 ? `stopped; ${restored.length} queued message(s) withdrawn` : "stopped",
+						),
+					)
+					.catch((error: unknown) => this.#report(`Stop failed: ${messageOf(error)}`));
+			},
+			push: (message, interrupts) => this.#transcripts.push(message, interrupts),
+		});
 	}
 
 	#hear(text: string): void {
@@ -1067,14 +972,7 @@ export class VoiceEngine {
 	 * text, and the sentences asked of the room lately (an answer cut or older than the latest two included).
 	 */
 	#recentAnswers(): string[] {
-		const view = this.#currentView();
-		const answers = view
-			? responses(view)
-					.slice(-2)
-					.map((answer) => answer.text)
-			: [];
-		const since = Date.now() - SPOKEN_KEPT_MS;
-		return [...answers, ...this.#spoken.filter((one) => one.at >= since).map((one) => one.text)];
+		return this.#reading.said(this.#currentView());
 	}
 
 	#onView(view: ConversationView | null): void {
@@ -1085,54 +983,14 @@ export class VoiceEngine {
 		this.#busy = Boolean(live?.run);
 		this.#working = (live?.tools ?? []).some((slot) => slot.result === undefined);
 		// Only answers that start after voice mode did are read, and only by the owner's browser (the room says them).
-		if (!this.#baseline) this.#prime(view, "on the first view");
+		if (!this.#reading.isPrimed) this.#reading.prime(view, "on the first view");
 		if (!this.#reads() || this.#resuming) {
 			this.#update();
 			return;
 		}
-		const baseline = this.#baseline;
-		for (const answer of responses(view)) {
-			if (this.#skip.has(answer.key)) continue;
-			if (
-				baseline &&
-				(answer.key === baseline.live || (answer.entry !== undefined && answer.entry <= baseline.entry))
-			) {
-				remember(this.#skip, answer.key);
-				continue;
-			}
-			let chunker = this.#chunkers.get(answer.key);
-			if (!chunker) {
-				chunker = new SpeechChunker();
-				this.#chunkers.set(answer.key, chunker);
-				this.#log(`answer ${answer.key}: new${answer.entry === undefined ? "" : ` (entry ${answer.entry})`}`);
-			}
-			const sentences = chunker.push(answer.text, answer.done || answer.closed);
-			const before = this.#before.get(answer.key) ?? 0;
-			if (before > 0) {
-				const gone = sentences.splice(0, before).length;
-				this.#before.set(answer.key, before - gone);
-				this.#sentenceIndex.set(answer.key, (this.#sentenceIndex.get(answer.key) ?? 0) + gone);
-			}
-			if (this.#producer() && sentences.length > 0) this.#enqueue(answer.key, sentences);
-			if (sentences.length > 0 || answer.done)
-				this.#log(`answer ${answer.key}: ${sentences.length} sentences queued${answer.done ? ", done" : ""}`);
-			if (answer.done) {
-				this.#chunkers.delete(answer.key);
-				this.#sentenceIndex.delete(answer.key);
-				remember(this.#skip, answer.key);
-			}
-		}
+		this.#reading.follow(view);
 		this.#endStreamWhenDone();
 		this.#update();
-	}
-
-	#prime(view: ConversationView, when: string): void {
-		const baseline = baselineOf(view);
-		this.#baseline = baseline;
-		const old = responses(view).length;
-		this.#log(
-			`primed ${when}: ${old} answers present, up to entry ${baseline.entry}${baseline.live ? `, streaming ${baseline.live}` : ""}`,
-		);
 	}
 
 	#currentView(): ConversationView | null {
@@ -1146,114 +1004,44 @@ export class VoiceEngine {
 
 	/** Stops reading, and never reads the rest of the answers known so far. */
 	#muteCurrent(reason: string, bargeIn = false): void {
-		if (this.#speaking() || this.#chunkers.size > 0)
-			this.#log(`muted (${reason}): ${[...this.#chunkers.keys()].join(", ") || "the queue"}`);
-		for (const key of this.#chunkers.keys()) {
-			remember(this.#skip, key);
-			remember(this.#silenced, key);
-		}
-		this.#chunkers.clear();
 		let view: ConversationView | null = null;
 		try {
 			view = this.#view?.value ?? null;
 		} catch {
 			// The reference ended; its answers are skipped once it is back (they are known by then).
 		}
-		for (const answer of view ? responses(view) : []) {
-			remember(this.#skip, answer.key);
-			remember(this.#silenced, answer.key);
-		}
-		// What plays now, too (a guest may not know its answer yet).
-		for (const id of this.#outstanding.keys()) {
-			const dash = id.lastIndexOf("-");
-			if (dash > 0) remember(this.#silenced, id.slice(0, dash));
-		}
+		this.#reading.silence(view, reason);
 		this.#cancelSpeech(reason, bargeIn);
 	}
 
 	#speaking(): boolean {
-		return this.#playback.speaking || this.#outstanding.size > 0 || this.#unsent.length > 0;
-	}
-
-	/** Has the room say the `answer`'s next sentences (the owner's), each under its stable ID. */
-	#enqueue(answer: string, texts: readonly string[]): void {
-		for (const text of texts) {
-			const index = this.#sentenceIndex.get(answer) ?? 0;
-			this.#sentenceIndex.set(answer, index + 1);
-			const id = `${answer}-${index}`;
-			// The room drops commands while it reconnects: a sentence asked for then is lost, not waited for (120 s).
-			if (this.#socket?.readyState !== WebSocket.OPEN) {
-				this.#log(`sentence ${id}: room not connected, skipped`);
-				continue;
-			}
-			this.#unsent.push({ id, answer, text });
-		}
-		this.#sendSentences();
-		this.#update();
-	}
-
-	/** Sends waiting sentences while the room holds fewer than MAX_IN_ROOM of them. */
-	#sendSentences(): void {
-		while (this.#outstanding.size < MAX_IN_ROOM) {
-			const first = this.#unsent[0];
-			if (!first) return;
-			const { id, answer } = first;
-			// Nothing is being said: what is there of the answer goes as one text, under the first sentence's ID.
-			const other = this.#unsent.findIndex((one) => one.answer !== answer);
-			const waiting = this.#unsent.slice(0, this.#outstanding.size > 0 ? 1 : other < 0 ? undefined : other);
-			const { count, text } = inOneGo(waiting.map((one) => one.text));
-			this.#unsent.splice(0, count);
-			this.#sentences.set(id, text);
-			this.#expect(id);
-			this.#send({ type: "speak", id, text });
-			this.#spoken.push({ text, at: Date.now() });
-			if (this.#spoken.length > SPOKEN_KEPT) this.#spoken.splice(0, this.#spoken.length - SPOKEN_KEPT);
-			this.#log(`sentence ${id}: ${text.length} chars, asked${count > 1 ? ` (${count} together)` : ""}`);
-		}
-	}
-
-	/** An utterance to wait for (asked, or started in the room), given up if it never ends. */
-	#expect(id: string): void {
-		if (this.#outstanding.has(id)) return;
-		this.#outstanding.set(
-			id,
-			setTimeout(() => {
-				if (!this.#outstanding.has(id)) return;
-				this.#log(`sentence ${id}: never ended; given up`);
-				this.#onSpeechEnd(id, "failed");
-			}, SPEAK_TIMEOUT_MS),
-		);
+		return this.#playback.speaking || this.#reading.isAsked;
 	}
 
 	#onSpeechStart({ id, voice, sampleRate }: { id: string; voice: string; sampleRate: number }): void {
 		// Dictating, what the person's other tab has read aloud isn't heard here.
-		if (!this.#speaks || this.#isSilenced(id)) return;
-		this.#expect(id);
+		if (!this.#speaks || this.#reading.isSilenced(id)) return;
+		this.#reading.started(id);
 		this.#rates.set(id, sampleRate);
-		this.saying = this.#sentences.get(id) ?? this.saying;
+		this.saying = this.#reading.textOf(id) ?? this.saying;
 		this.#log(`sentence ${id}: start ${sampleRate} Hz`);
 		if (!this.#playback.speaking) this.#playback.startPcmStream(sampleRate, voice);
 		this.#update();
 	}
 
 	#onSpeechEnd(id: string, result: "done" | "cancelled" | "failed"): void {
-		clearTimeout(this.#outstanding.get(id));
-		const sounded = this.#sounded.find((one) => one.id === id);
-		if (sounded) sounded.to = Date.now() + this.#playback.leftMs;
-		if (!this.#outstanding.delete(id)) return;
+		if (!this.#reading.ended(id, Date.now() + this.#playback.leftMs)) return;
 		this.#rates.delete(id);
-		this.#sentences.delete(id);
 		this.#log(`sentence ${id}: ${result}`);
-		this.#playback.sentenceArrived(this.#outstanding.size > 0 || this.#unsent.length > 0);
-		if (this.#socket?.readyState === WebSocket.OPEN) this.#sendSentences();
+		this.#playback.sentenceArrived(this.#reading.isAsked);
+		if (this.#socket?.readyState === WebSocket.OPEN) this.#reading.fill();
 		this.#endStreamWhenDone();
 		this.#update();
 	}
 
 	/** Nothing more to say for now (no utterance pending, no answer still streaming): the stream ends as it plays out. */
 	#endStreamWhenDone(): void {
-		if (this.#outstanding.size > 0 || this.#unsent.length > 0 || this.#chunkers.size > 0 || !this.#playback.speaking)
-			return;
+		if (this.#reading.isAsked || this.#reading.isFollowing || !this.#playback.speaking) return;
 		void this.#playback.finishPcmStream();
 	}
 
@@ -1262,10 +1050,8 @@ export class VoiceEngine {
 	 * the room's (everyone stops hearing it), unless only this browser's playback ends (`room` false).
 	 */
 	#cancelSpeech(reason: string, bargeIn = false, room = true): void {
-		if (room && this.#producer() && this.#outstanding.size > 0) this.#send({ type: "cancel" });
-		for (const timer of this.#outstanding.values()) clearTimeout(timer);
-		this.#outstanding.clear();
-		this.#unsent.length = 0;
+		if (room && this.#producer() && this.#reading.isInRoom) this.#send({ type: "cancel" });
+		this.#reading.drop();
 		this.#rates.clear();
 		if (bargeIn) this.#playback.cancelSpeechForBargeIn();
 		else this.#playback.cancelSpeech(reason);
@@ -1433,7 +1219,7 @@ export class VoiceEngine {
 					? "speaking"
 					: this.#userSpeaking
 						? "hearing"
-						: this.#outstanding.size > 0
+						: this.#reading.isInRoom
 							? "preparing"
 							: this.#talking.size > 0
 								? "talking"
