@@ -55,6 +55,12 @@ export class SpeechChunker {
 					this.#position = complete ? newline + 1 : text.length;
 					continue;
 				}
+				// Skip Markdown table rows completely (streaming or complete) so cells with punctuation never leak.
+				if (line.startsWith("|")) {
+					if (!complete && !final) break;
+					this.#position = complete ? newline + 1 : text.length;
+					continue;
+				}
 			}
 			if (this.#fence) {
 				if (!complete && !final) break;
@@ -101,26 +107,129 @@ export class SpeechChunker {
 	}
 }
 
-/** Utterances that stop the agent and its speech instead of being sent. */
-const STOP = new Set([
-	"stop",
-	"stop it",
-	"stop stop",
-	"be quiet",
-	"quiet",
-	"shut up",
-	"cancel",
-	"never mind",
-	"nevermind",
-]);
+/**
+ * Bare stop phrases across all 9 languages supported by `pi-roam-voice` (`en`, `de`, `es`, `fr`, `it`, `pt`, `ru`, `ja`, `ko`).
+ * Split into `unambiguous` (safe to hard-abort even on streaming interims in steer mode) and `single` (bare single-word
+ * stops that wait for the final transcript in steer mode so coding sentences like "Stop the server" never false-abort).
+ */
+export const STOP_PHRASES_BY_LANG = {
+	en: {
+		unambiguous: ["stop it", "stop stop", "stop now", "abort now", "be quiet", "shut up", "never mind", "nevermind"],
+		single: ["stop", "quiet", "cancel", "abort"],
+	},
+	de: {
+		unambiguous: [
+			"stopp mal",
+			"stopp jetzt",
+			"stopp sofort",
+			"stopp stopp",
+			"stopp abbrechen",
+			"halt an",
+			"halt stopp",
+			"halt sofort",
+			"sofort abbrechen",
+			"hör auf",
+			"hoer auf",
+			"aufhören",
+			"aufhoeren",
+			"lass das",
+			"sei leise",
+			"sei ruhig",
+			"ruhe",
+			"schon gut",
+			"vergiss es",
+		],
+		single: ["stopp", "stoppen", "halt", "abbrechen", "abbruch", "leise"],
+	},
+	es: {
+		unambiguous: [
+			"para ya",
+			"para por favor",
+			"por favor para",
+			"no para",
+			"no importa",
+			"cállate",
+			"callate",
+			"déjalo",
+			"dejalo",
+			"olvídalo",
+			"olvidalo",
+		],
+		single: ["para", "basta", "alto", "detente", "cancelar", "cancela", "silencio"],
+	},
+	fr: {
+		unambiguous: [
+			"arrête s il te plaît",
+			"arrete s il te plait",
+			"arrête stp",
+			"arrete stp",
+			"stop s il te plaît",
+			"non arrête",
+			"non arrete",
+			"tais toi",
+			"laisse tomber",
+		],
+		single: ["arrête", "arrete", "arrêtez", "arretez", "annule", "annuler", "silence", "oublie"],
+	},
+	it: {
+		unambiguous: ["fermati per favore", "no ferma", "stai zitto", "lascia stare", "non importa"],
+		single: ["ferma", "fermati", "basta", "annulla", "silenzio", "dimentica"],
+	},
+	pt: {
+		unambiguous: [
+			"pare por favor",
+			"por favor pare",
+			"cala a boca",
+			"deixa pra lá",
+			"deixa pra la",
+			"não importa",
+			"nao importa",
+		],
+		single: ["para", "pare", "chega", "cancelar", "cancela", "silêncio", "silencio", "esquece"],
+	},
+	ru: {
+		unambiguous: ["нет стоп", "пожалуйста стоп", "стоп пожалуйста", "не надо", "не важно"],
+		single: ["стоп", "стой", "хватит", "останови", "остановись", "отмена", "отменить", "тихо", "замолчи", "забудь"],
+	},
+	ja: {
+		unambiguous: [
+			"ストップして",
+			"やめてください",
+			"止めてください",
+			"とめてください",
+			"静かにして",
+			"しずかにして",
+			"もういい",
+			"やっぱりいい",
+		],
+		single: ["ストップ", "止めて", "とめて", "やめて", "キャンセル", "中止"],
+	},
+	ko: {
+		unambiguous: ["조용히 해", "신경 쓰지 마", "아니 멈춰", "그만해", "그만해요", "멈춰요", "취소해"],
+		single: ["스톱", "멈춰", "그만", "취소", "조용히", "됐어", "됐어요"],
+	},
+} as const;
 
-export function isStopCommand(text: string): boolean {
-	const normalized = text
+const UNAMBIGUOUS_STOP = new Set<string>(Object.values(STOP_PHRASES_BY_LANG).flatMap((l) => l.unambiguous));
+const SINGLE_WORD_STOP = new Set<string>(Object.values(STOP_PHRASES_BY_LANG).flatMap((l) => l.single));
+
+const STOP_LEAD =
+	"(?:ok(?:ay)?|please|hey|bitte|no|nein|wait|warte|sofort|jetzt|non|por favor|per favore|нет|пожалуйста)";
+const STOP_CORE =
+	"(?:stop|stop it|stopp|stopp mal|stoppen|halt|halt an|halt stopp|cancel|abort|abbrechen|abbruch|hör auf|hoer auf|aufhören|aufhoeren|lass das|sei leise|sei ruhig|para|pare|basta|detente|cancelar|cancela|arrête|arrete|arrêtez|arretez|annule|annuler|ferma|fermati|annulla|chega|стоп|стой|хватит|останови|остановись|отмена)";
+const STOP_TAIL = "(?:please|bitte|jetzt|sofort|now|mal|ya|por favor|per favore|stp|пожалуйста)";
+
+const FULL_STOP_RE = new RegExp(`^(?:${STOP_LEAD} )?${STOP_CORE}(?: ${STOP_TAIL})?$`);
+function normalizeCommand(text: string): string {
+	return text
 		.toLowerCase()
 		.replace(/[^\p{L}\p{N}\s]/gu, " ")
 		.replace(/\s+/g, " ")
 		.trim();
-	return (
-		STOP.has(normalized) || /^(?:ok(?:ay)?|please|hey) stop$/.test(normalized) || /^stop please$/.test(normalized)
-	);
+}
+
+/** Whether `text` is a bare stop command (across all 9 supported languages) that stops the agent without sending a turn. */
+export function isStopCommand(text: string): boolean {
+	const normalized = normalizeCommand(text);
+	return UNAMBIGUOUS_STOP.has(normalized) || SINGLE_WORD_STOP.has(normalized) || FULL_STOP_RE.test(normalized);
 }
