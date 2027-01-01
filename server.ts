@@ -8,16 +8,10 @@ import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { Preferences } from "@earendil-works/pi-roam/v1/server/preferences";
 import { serveBridge } from "./bridge.ts";
 import { SpeechDoors } from "./contract.server.ts";
-import {
-	LongestPreference,
-	PausePreference,
-	SPEECH_SWITCHES,
-	SpeakingPreference,
-	SpeechToolsKind,
-	VoicePreference,
-} from "./contract.ts";
+import { SPEECH_SWITCHES, SpeechToolsKind } from "./contract.ts";
 import { DOOR, serveDoor } from "./door.ts";
 import { serveListening } from "./listening.ts";
+import { LongestPreference, PausePreference, SpeakingPreference, VoicePreference } from "./own.ts";
 import { serveOwnSpeech } from "./own-speech.ts";
 import { voicePlugin } from "./plugin.ts";
 import { serveRoutes } from "./routes.ts";

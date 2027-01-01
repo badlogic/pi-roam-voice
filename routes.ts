@@ -19,18 +19,17 @@ import {
 	type PiRoamPrincipal,
 } from "@earendil-works/pi-roam/v1";
 import { Http, type HttpRequest, type HttpResponse } from "@earendil-works/pi-roam/v1/server";
+import { SpeechToken, VoiceId } from "./contract.ts";
 import {
 	Language,
 	LOG_PATH,
 	MAX_RECORDING_BYTES,
 	SAMPLE_PATH,
 	SAMPLE_TEXT,
-	SpeechToken,
 	TOKEN_PATH,
 	TRANSCRIPT_PATH,
 	VOICE_PATH,
-	VoiceId,
-} from "./contract.ts";
+} from "./own.ts";
 import { writeLog } from "./page-log.ts";
 import { voicePlugin } from "./plugin.ts";
 import {

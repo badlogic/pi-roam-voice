@@ -37,24 +37,19 @@ import {
 } from "@earendil-works/pi-roam/v1/server";
 import { Secrets, withSecret } from "@earendil-works/pi-roam/v1/server/secrets";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
+import { type Ends, type OwnProgress, Setup, type Speaker, type SpeechId, SpeechKind } from "./contract.ts";
 import {
 	ENGINE,
-	type Ends,
-	type OwnProgress,
 	PartStates,
 	QWEN,
 	ROOM_PATH,
 	ServiceFailure,
-	Setup,
-	type Speaker,
 	SpeakerAt,
-	type SpeechId,
-	SpeechKind,
 	START_PATH,
 	TOKEN_PATH,
 	VoiceService,
 	Voices,
-} from "./contract.ts";
+} from "./own.ts";
 import { OwnSpeech, ownAddress } from "./own-speech.ts";
 import { chosen, isBusy, isUsable, NO_PARTS, partsOf, presentIn, together } from "./parts.ts";
 import { voicePlugin } from "./plugin.ts";
@@ -648,8 +643,6 @@ export function serveSpeech(host: FacetHost<PiRoamPrincipal>): void {
 				},
 			};
 		},
-		// Older holders bind: later versions only added members.
-		accepts: { 1: {}, 2: {}, 3: {}, 4: {} },
 		making: async ({ thing, workspace }, ctx) => {
 			// One in another place only chooses what speaks there.
 			if (workspace !== (await (await ctx.get(Things, {})).pi({}, ctx))) return;

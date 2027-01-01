@@ -43,16 +43,8 @@ import {
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import { type SpeechDoor, SpeechDoors } from "../contract.server.ts";
-import {
-	LOG_PATH,
-	SAMPLE_PATH,
-	SAMPLE_TEXT,
-	SpeakerAt,
-	SpeechKind,
-	TRANSCRIPT_PATH,
-	VOICE_PATH,
-	VoiceService,
-} from "../contract.ts";
+import { SpeechKind } from "../contract.ts";
+import { LOG_PATH, SAMPLE_PATH, SAMPLE_TEXT, SpeakerAt, TRANSCRIPT_PATH, VOICE_PATH, VoiceService } from "../own.ts";
 import { LICENCE, VoiceStore } from "../store.ts";
 import { OFF_CODE } from "../voice/protocol.ts";
 import { FAKE_WAV, type FakeSpeech, fakeSpeech, OURS, READY } from "./fake-speech.ts";
@@ -510,9 +502,9 @@ describe("a person's voice room", () => {
 		const door = (await t.host.registry(SpeechDoors, context)).value!;
 		await t.host.root(async (ctx) => {
 			const [anywhere, here, elsewhere] = [
-				await door.watching!({ session }, ctx),
-				await door.watching!({ session, conversation: CONVERSATION }, ctx),
-				await door.watching!({ session, conversation: "2" as ConversationKey }, ctx),
+				await door.watching({ session }, ctx),
+				await door.watching({ session, conversation: CONVERSATION }, ctx),
+				await door.watching({ session, conversation: "2" as ConversationKey }, ctx),
 			];
 			const seen: boolean[] = [];
 			const watch = await anywhere.watch(ctx);

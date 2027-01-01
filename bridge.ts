@@ -20,9 +20,9 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { callerKey, Http, type HttpRequest, People, SessionAccess } from "@earendil-works/pi-roam/v1/server";
-import { MAX_SPEAK_TEXT, ROOM_PATH, START_PATH } from "./contract.ts";
 import { openRoom } from "./door.ts";
 import { listens } from "./listening.ts";
+import { MAX_SPEAK_TEXT, ROOM_PATH, START_PATH } from "./own.ts";
 import { writeLog } from "./page-log.ts";
 import { voicePlugin } from "./plugin.ts";
 import { maySend, usableSpeech } from "./speech.ts";

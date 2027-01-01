@@ -17,10 +17,11 @@ import {
 	ValueRow,
 } from "@earendil-works/pi-roam/v1/web";
 import { AutosaveRow } from "./autosave-row.tsx";
-import { type OwnProgress, type SpeechKind, VoiceService } from "./contract.ts";
+import type { OwnProgress, SpeechKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { EndRows, Licences, MODELS_READ, Models, PlaceModels } from "./models.tsx";
 import { NoteLink } from "./note-link.tsx";
+import { VoiceService } from "./own.ts";
 import { useFailureText } from "./speech-failure.tsx";
 import { TroubleText } from "./trouble.tsx";
 import styles from "./voice.module.css";

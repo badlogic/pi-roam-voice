@@ -2,7 +2,7 @@
 // one. How far each is, read from the speech server's `GET /models`, and what they come to together.
 
 import { checkValue } from "@earendil-works/pi-roam/v1";
-import { PARTS, type Part, PartState, type PartStates, SPEAKERS } from "./contract.ts";
+import { PARTS, type Part, PartState, type PartStates, SPEAKERS } from "./own.ts";
 
 /** A part nothing is known of: no server answers, or an older one that has no such part. */
 export const UNKNOWN: PartState = { state: "none", done: 0, total: 0, factor: 0, problem: null };

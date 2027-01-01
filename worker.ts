@@ -29,17 +29,8 @@ import {
 	switchedTools,
 	switchesTools,
 } from "@earendil-works/pi-roam/v1/worker/harness";
-import {
-	Ends,
-	OwnProgress,
-	SPEECH_SWITCHES,
-	SpeechId,
-	SpeechKind,
-	SpeechToolsKind,
-	SpeechUrl,
-	Spoken,
-	VoiceMode,
-} from "./contract.ts";
+import { Ends, OwnProgress, SPEECH_SWITCHES, SpeechId, SpeechKind, SpeechToolsKind, SpeechUrl } from "./contract.ts";
+import { Spoken, VoiceMode } from "./own.ts";
 import { voicePlugin } from "./plugin.ts";
 
 /** What the section asks of the agent while voice mode is on (English: prompts are never translated). */
@@ -109,12 +100,8 @@ export const SPEECH = {
 	description: "Voice mode's speech server: where it runs, and its token set from a shell.",
 };
 
-/**
- * The set's own make, config and switch. Pi Roam 1.12 lists them under the set's kind by `description`; later versions
- * put them in `namespace`, the speech service's, and take `makes` too.
- */
+/** The set's own make, config and switch, in the speech service's namespace: no line more in every request. */
 const OWN_TOOLS = {
-	description: `Speech service tools: which of the tools over voice mode's speech server the agents at and below their place get.`,
 	namespace: SPEECH,
 	makes: "a speech service",
 	names: SPEECH_SWITCHES,

@@ -41,19 +41,19 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { endOf, resolved } from "./choice.ts";
+import type { Speaker } from "./contract.ts";
+import { DictateIcon, MicIcon, MicOffIcon, WaveIcon } from "./icons.tsx";
+import { KeptVoices } from "./kept.ts";
+import { messages } from "./messages.ts";
 import {
 	LongestPreference,
 	PausePreference,
-	type Speaker,
 	SpeakerAt,
 	type Speaking,
 	VoiceMode,
 	VoiceService,
 	type Voices,
-} from "./contract.ts";
-import { DictateIcon, MicIcon, MicOffIcon, WaveIcon } from "./icons.tsx";
-import { KeptVoices } from "./kept.ts";
-import { messages } from "./messages.ts";
+} from "./own.ts";
 import { sendLog } from "./page-fetch.ts";
 import { useSpeaking } from "./speaking.ts";
 import { isNew, moveIn, moveOut, movingNow, START, StartChat } from "./start.ts";

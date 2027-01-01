@@ -1,7 +1,8 @@
 // What speaks for whom: the model and the voice are the Pi's, chosen by who manages it; the language and the speed are the
 // person's. What of it the speech server doesn't have falls back to what it has.
 
-import { type Ends, type Model, QWEN, type Speaker, type Speaking, type VoiceChoice, type Voices } from "./contract.ts";
+import type { Ends, Model, Speaker } from "./contract.ts";
+import { QWEN, type Speaking, type VoiceChoice, type Voices } from "./own.ts";
 import type { UtteranceEnd } from "./voice/protocol.ts";
 
 /** The speed a person who chose none hears (Supertonic's default). */

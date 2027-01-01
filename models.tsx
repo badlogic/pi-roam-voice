@@ -20,20 +20,12 @@ import {
 import { useEffect, useState } from "react";
 import { AddVoice } from "./add-voice.tsx";
 import { adopted, inLanguage, languageOf, languagesOf, modelOf, offerOf, resolved, voiceOf } from "./choice.ts";
-import {
-	type Ends,
-	type Model,
-	PARTS,
-	type Part,
-	SPEAKERS,
-	type Speaker,
-	type SpeechKind,
-	type VoiceService,
-} from "./contract.ts";
+import type { Ends, Model, Speaker, SpeechKind } from "./contract.ts";
 import { DownloadList, LICENCES, lineOf, NAMES, useEnd } from "./downloads.tsx";
 import { PlayIcon } from "./icons.tsx";
 import { ENDS_MODEL } from "./licences.ts";
 import { messages } from "./messages.ts";
+import { PARTS, type Part, SPEAKERS, type VoiceService } from "./own.ts";
 import { playSample, stopSample, useSample } from "./page-fetch.ts";
 import { isBusy, presentIn } from "./parts.ts";
 import { useSpeaking } from "./speaking.ts";

@@ -7,7 +7,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { access, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import type { Part, PartStates } from "./contract.ts";
+import type { Part, PartStates } from "./own.ts";
 import { isUsable, partsOf, together } from "./parts.ts";
 
 /** How long the server may take to listen, and to answer or end when asked. */

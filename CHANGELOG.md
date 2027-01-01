@@ -1,3 +1,12 @@
+## [0.5.0]
+
+### Changed
+
+- **Needs Pi Roam 1.13**: update your Pi first. On Pi Roam 1.12 stay on 0.4.2; the README says how to install it there.
+- The agents' tools over the Speech service and the set's own take one line of every request, not two.
+- For other plugins: `watching` and `speaking` are always there, and `contract.ts` holds what others may use and nothing
+  else. What only this plugin uses moved to `own.ts`; the Speech service kind is served at version 5 alone.
+
 ## [0.4.2] - 2027-01-01
 
 ### Added

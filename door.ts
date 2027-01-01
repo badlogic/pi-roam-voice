@@ -15,16 +15,9 @@ import {
 import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { DEFAULT_SPEED, endOf, modelOf, resolved } from "./choice.ts";
 import { type RoomPerson, type SpeechDoor, SpeechDoors } from "./contract.server.ts";
-import {
-	DEFAULT_PAUSE,
-	type Ends,
-	MAX_PAUSE,
-	type Speaker,
-	type SpeechId,
-	SpeechKind,
-	type Voices,
-} from "./contract.ts";
+import { type Ends, type Speaker, type SpeechId, SpeechKind } from "./contract.ts";
 import { Listening } from "./listening.ts";
+import { DEFAULT_PAUSE, MAX_PAUSE, type Voices } from "./own.ts";
 import { voicePlugin } from "./plugin.ts";
 import { endsNow, ServiceState, type SpeechAddress, speakerOf, usableSpeech, withToken } from "./speech.ts";
 import { speaking } from "./spoken.ts";

@@ -4,7 +4,7 @@
 import { usePreference } from "@earendil-works/pi-roam/v1/web/preferences";
 import { useMemo } from "react";
 import { speakingOf } from "./choice.ts";
-import { type Speaking, SpeakingPreference, VoicePreference } from "./contract.ts";
+import { type Speaking, SpeakingPreference, VoicePreference } from "./own.ts";
 
 /** The person's speed and language, and what changes them. */
 export function useSpeaking() {

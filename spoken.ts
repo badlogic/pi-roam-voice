@@ -18,7 +18,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { checkValue } from "@earendil-works/pi-roam/v1/server";
-import { Language, Spoken } from "./contract.ts";
+import { Language, Spoken } from "./own.ts";
 import { voicePlugin } from "./plugin.ts";
 import { maySend } from "./speech.ts";
 

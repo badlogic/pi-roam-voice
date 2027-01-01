@@ -1,7 +1,7 @@
 // Whether a pi-speech answers at an address, asked before anything else of it: voice mode works with this server only,
 // on this machine or another one, and says plainly what else is there. `GET /health` answers it without the token.
 
-import type { ServiceFailure } from "./contract.ts";
+import type { ServiceFailure } from "./own.ts";
 
 /** The server's name in `/health`, and the oldest API this plugin works with (`API` in speech/crates/server/src/api.rs). */
 const NAME = "pi-speech";

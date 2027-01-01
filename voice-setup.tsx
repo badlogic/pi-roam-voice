@@ -3,9 +3,10 @@
 
 import { Button } from "@earendil-works/elanor-react";
 import { type Held, useHeld, useMessages } from "@earendil-works/pi-roam/v1/web";
-import { type Setup, VoiceService } from "./contract.ts";
+import type { Setup } from "./contract.ts";
 import { DOWNLOADS_READ, DownloadsSheet } from "./downloads.tsx";
 import { messages } from "./messages.ts";
+import { VoiceService } from "./own.ts";
 import styles from "./voice.module.css";
 
 /** The service's one object. */

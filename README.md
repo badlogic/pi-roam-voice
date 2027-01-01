@@ -31,7 +31,7 @@ the Pi's machine.
 
 ## Install
 
-Needs Pi Roam 1.12 or newer. On the Plugins page: **Add plugin**, with this repository's address:
+Needs Pi Roam 1.13 or newer. On the Plugins page: **Add plugin**, with this repository's address:
 
 ```text
 https://github.com/badlogic/pi-roam-voice
@@ -42,6 +42,9 @@ Or from a terminal on the Pi's machine:
 ```sh
 pi-roam plugin install https://github.com/badlogic/pi-roam-voice
 ```
+
+On Pi Roam 1.12 install version 0.4.2, the last one for it: `git:github.com/badlogic/pi-roam-voice@v0.4.2`. It stays at that
+version; once your Pi is on 1.13, remove it and install the address above. Settings and voices stay.
 
 That's all. Tap the waveform or the microphone in a session, tick what to download, and the Pi fetches it and starts listening.
 
@@ -165,24 +168,42 @@ sed -n 's/^VOICE_TOKEN=//p' .env | curl -fsS --data-binary @- "https://<your pi>
 ## For other plugins
 
 A plugin's server code speaks and listens through the Speech service of a place by the registry `badlogic.voice.door`,
-version 1 (`contract.server.ts`): `at` finds the service that counts at a place, `look` says whether it can be used, `give`
-makes a place one of its own, `room` opens a voice room that speaks as the service says, also after somebody chose again. It
-hands out no address and no token. It checks no caller: whoever holds it admits their own. Look it up when you need it instead
-of depending on this plugin; where this plugin isn't there, there is no door.
+version 1. Name this plugin in your `plugin.json`, so that it comes along with yours, and its contract in your
+`package.json`, both at the version you build against:
+
+```json
+"requires": ["badlogic.voice"],
+"requiresFrom": { "badlogic.voice": { "source": "git:github.com/badlogic/pi-roam-voice", "atLeast": "0.5.0" } }
+```
+
+```json
+"dependencies": { "badlogic-voice": "github:badlogic/pi-roam-voice#v0.5.0" }
+```
+
+```ts
+import { SpeechDoors } from "badlogic-voice/contract.server";
+
+const door = (await ctx.registry(SpeechDoors)).value; // undefined while nobody serves it: look it up at each use
+const speech = await door?.at(workspace, ctx);
+```
+
+`at` finds the service that counts at a place, `look` says whether it can be used, `give` makes a place one of its own,
+`room` opens a voice room that speaks as the service says, also after somebody chose again. The door hands out no address
+and no token. It checks no caller: whoever holds it admits their own.
 
 `watching({ session, conversation? }, ctx)` (since 0.4.1) answers a watchable `true` or `false`: whether voice mode or
 dictation is on there, in the session or in one conversation of it, for anybody, live. Muted is still on. It is false at
 once when the last one turns it off, within some 5 seconds after the page was closed or left the conversation, and within
 half a minute after its connection was lost; a page loaded again and an update of this plugin don't show. Rooms that
 plugins open through the door don't count. It tells whoever holds the door that somebody has the microphone on there, not
-who. On an older version of this plugin `watching` is `undefined`.
+who.
 
 `speaking({ session, conversation, person, language? }, ctx)` (since 0.4.2) has the agent of a conversation know that
 `person` talks with it by voice and hears its answers, with the same instructions as in voice mode. It answers a function
 that ends it; it also ends with `ctx`, so give it the ctx of the part that lasts as long as the talk. Each holder and the
 page's voice mode stand for themselves: it ends with the last. It refuses a person who may not send to the session's
 agent; that it is this person who talks, and that it ends when they stop or may no longer send, is the caller's to see to.
-`watching` doesn't count it. On an older version `speaking` is `undefined`.
+`watching` doesn't count it.
 
 ## Design
 
@@ -220,7 +241,8 @@ agent; that it is this person who talks, and that it ends when they stop or may 
 
 | File | What |
 | --- | --- |
-| `contract.ts` | the Speech service kind, the speech service tools, `VoiceService`, `VoiceMode`, the preferences, the routes |
+| `contract.ts` | what other plugins may use in every facet: the Speech service kind and the speech service tools |
+| `own.ts` | what only this plugin's facets share: `VoiceService`, `VoiceMode`, the preferences, the routes |
 | `contract.server.ts`, `door.ts` | speech for other plugins' server code: `at`, `look`, `give`, `room`, `watching`, `speaking` |
 | `store.ts` | the speech service's address and token handle, whether it runs on this machine, what is downloaded, what speaks, and what ends an utterance |
 | `server-check.ts` | whether a pi-speech, new enough, answers at an address |
@@ -259,14 +281,12 @@ npm install --ignore-scripts
 npm run format
 npm run check
 npm test
+npm run test:page         # the page's parts, in a Chromium
 speech/scripts/cross.sh   # the speech server for every system into bin/ (needs Rust and zig)
 npm run package -- /tmp/voice   # the plugin as it is installed
 # the round trip through the bridge against a real pi-speech (the token read from the file, never printed):
 BADLOGIC_VOICE_REAL_URL=http://127.0.0.1:8000 BADLOGIC_VOICE_REAL=<file with VOICE_TOKEN=...> node --import @earendil-works/pi-roam/v1/testing/register --test test/e2e.test.ts
 ```
-
-The page's tests (`test/voice-button.test.tsx`) were written for a test helper that Pi Roam 1.12 no longer has
-(`v1/testing/page`); until they are ported they don't run.
 
 ## License
 

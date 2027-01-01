@@ -16,8 +16,9 @@ import {
 	until,
 } from "@earendil-works/pi-roam/v1";
 import { ServerRuntime } from "@earendil-works/pi-roam/v1/server";
-import { OwnProgress, PARTS, type Part, type PartState, PartStates } from "./contract.ts";
+import { OwnProgress } from "./contract.ts";
 import { downloadOf } from "./executables.ts";
+import { PARTS, type Part, type PartState, PartStates } from "./own.ts";
 import { type Download, executableName, OFF, type OwnAddress, OwnProcess } from "./own-process.ts";
 import { NO_PARTS, UNKNOWN } from "./parts.ts";
 import { voicePlugin } from "./plugin.ts";

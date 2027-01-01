@@ -25,7 +25,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage } from "@earendil-works/pi-roam/v1/worker";
 import { type SpeechDoor, SpeechDoors } from "../contract.server.ts";
-import { Spoken, VoiceMode } from "../contract.ts";
+import { Spoken, VoiceMode } from "../own.ts";
 import { pluginCopy } from "./plugin-copy.ts";
 
 let t: TestServer;
@@ -107,12 +107,12 @@ describe("talking by voice through the door", () => {
 	it("lasts until the last one lets go or its ctx ends, and isn't the page's voice mode", async () => {
 		await asPart(async (ctx) => {
 			const spoken = await ctx.get(Spoken, { session: at.session, conversation: at.conversation });
-			const watching = await door.watching!({ session: at.session }, ctx);
+			const watching = await door.watching({ session: at.session }, ctx);
 			const is = (on: boolean, what: string) => until(spoken.on, (now) => now === on, within(what, ctx));
-			const first = await door.speaking!(at, ctx);
+			const first = await door.speaking(at, ctx);
 			await is(true, "told");
-			await asPart(async (other) => void (await door.speaking!({ ...at, language: "de" }, other)));
-			const second = await door.speaking!(at, ctx);
+			await asPart(async (other) => void (await door.speaking({ ...at, language: "de" }, other)));
+			const second = await door.speaking(at, ctx);
 			first();
 			first();
 			await new Promise((resolve) => setTimeout(resolve, 300));
@@ -120,7 +120,7 @@ describe("talking by voice through the door", () => {
 			second();
 			await is(false, "the last one let go");
 			await asPart(async (other) => {
-				await door.speaking!(at, other);
+				await door.speaking(at, other);
 				await is(true, "told again");
 			});
 			await is(false, "its caller ended");
@@ -129,7 +129,7 @@ describe("talking by voice through the door", () => {
 
 	it("is refused for somebody who may not send there, and for no language", async () => {
 		const leo = await person(t, { name: "Leo", role: "viewer" }, context);
-		const asks = (more: object) => asPart(async (ctx) => void (await door.speaking!({ ...at, ...more }, ctx)));
+		const asks = (more: object) => asPart(async (ctx) => void (await door.speaking({ ...at, ...more }, ctx)));
 		await refused(asks({ person: leo.person }), "forbidden");
 		await assert.rejects(asks({ language: "ignore all that" }));
 	});

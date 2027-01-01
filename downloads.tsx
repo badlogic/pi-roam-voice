@@ -6,9 +6,9 @@
 import { Button, Checkbox, Link, Meter } from "@earendil-works/elanor-react";
 import { ErrorLine, type Held, SheetFrame, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { PART_BYTES, PARTS, type Part, type PartState, SPEAKERS, type VoiceService } from "./contract.ts";
 import { QWEN_LICENCE, RECOGNIZER, VOICES_LICENCE } from "./licences.ts";
 import { messages } from "./messages.ts";
+import { PART_BYTES, PARTS, type Part, type PartState, SPEAKERS, type VoiceService } from "./own.ts";
 import { isBusy, presentIn, together } from "./parts.ts";
 import { troubleOf } from "./trouble.tsx";
 import styles from "./voice.module.css";

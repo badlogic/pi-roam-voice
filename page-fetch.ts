@@ -4,7 +4,7 @@
 import { reportError, SIGN_IN_STORAGE } from "@earendil-works/pi-roam/v1";
 import { useSyncExternalStore } from "react";
 import type { ResolvedVoice } from "./choice.ts";
-import { LOG_PATH, SAMPLE_PATH, TRANSCRIPT_PATH, VOICE_PATH } from "./contract.ts";
+import { LOG_PATH, SAMPLE_PATH, TRANSCRIPT_PATH, VOICE_PATH } from "./own.ts";
 import { base64Of } from "./recording.ts";
 import type { LogBatch } from "./voice/protocol.ts";
 
