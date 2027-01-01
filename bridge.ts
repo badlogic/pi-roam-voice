@@ -22,9 +22,11 @@ import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { callerKey, Http, type HttpRequest, People, SessionAccess } from "@earendil-works/pi-roam/v1/server";
 import { MAX_SPEAK_TEXT, ROOM_PATH, START_PATH } from "./contract.ts";
 import { openRoom } from "./door.ts";
+import { listens } from "./listening.ts";
 import { writeLog } from "./page-log.ts";
 import { voicePlugin } from "./plugin.ts";
-import { usableSpeech } from "./speech.ts";
+import { maySend, usableSpeech } from "./speech.ts";
+import { OFF_CODE } from "./voice/protocol.ts";
 
 /** A browser's text commands the room takes (anything else is dropped): p2's voice protocol, the owner's. */
 const COMMANDS = new Set(["reset", "vad", "config", "speak", "cancel"]);
@@ -34,6 +36,9 @@ const MAX_PAYLOAD = 64 * 1024;
 
 /** Sockets one person may hold at once (tabs, devices and reconnects; more is abuse of the speech service). */
 const MAX_SOCKETS = 6;
+
+/** How often a page is asked whether it is still there. */
+const BEAT_MS = 12_000;
 
 /** The close code the page reads as "no speech service yet" (`voice/engine.ts`, `UNSET_CODE`): it asks again later. */
 const UNSET_CODE = 1013;
@@ -90,6 +95,9 @@ async function bridge(
 		return;
 	}
 	open.set(person, count + 1);
+	/** Ends what `listens` noted; the start page's room is noted once it went over to a session. */
+	let heard: ((done: boolean) => void) | undefined;
+	let done = false;
 	let counted = true;
 	const uncount = () => {
 		if (!counted) return;
@@ -98,7 +106,10 @@ async function bridge(
 		if (left > 0) open.set(person, left);
 		else open.delete(person);
 	};
-	socket.on("close", uncount);
+	socket.on("close", (code) => {
+		done = code === OFF_CODE;
+		uncount();
+	});
 
 	// Send on the session's agent thing, followed while the socket lives: taken back, the room ends at once.
 	let access:
@@ -130,12 +141,22 @@ async function bridge(
 	const room = roomOf(at?.session ?? "start", at?.conversation ?? randomUUID(), person);
 	const upstream = await openRoom(speech, room, { id: person, name }, ctx, quiet);
 	upstream.binaryType = "arraybuffer";
+	// The page went while this one waited: no close comes any more.
+	if (socket.readyState !== socket.OPEN) {
+		void access?.stop();
+		upstream.close();
+		return;
+	}
 	// Commands sent before the service answers wait for it (microphone frames are dropped: a few ms).
 	const early: string[] = [];
 	let closed = false;
+	if (at !== undefined) heard = listens(at.session, at.conversation);
+	const beats = beat(socket);
 	const close = (code = 1000, reason = "") => {
 		if (closed) return;
 		closed = true;
+		clearInterval(beats);
+		heard?.(done);
 		void access?.stop().catch(() => {});
 		uncount();
 		try {
@@ -172,11 +193,51 @@ async function bridge(
 			writeLog(person, batch);
 			return;
 		}
+		const place = at === undefined && heard === undefined ? placeOf(text) : undefined;
+		if (place !== undefined) {
+			// Only a conversation the person may send to, as for a room of its own.
+			void maySend(place.session, principal, ctx).then((may) => {
+				if (may && !closed) heard ??= listens(place.session, place.conversation);
+			});
+			return;
+		}
 		if (!isCommand(text)) return;
 		if (upstream.readyState === WebSocket.OPEN) upstream.send(text);
 		else if (upstream.readyState === WebSocket.CONNECTING && early.length < 64) early.push(text);
 	});
 	socket.on("close", () => close());
+}
+
+/**
+ * Asks the page now and then whether it is still there, as a connection that broke says nothing, and ends one that isn't.
+ * One that never answered is left alone: something between here and the page keeps such questions to itself.
+ */
+function beat(socket: import("ws").WebSocket): ReturnType<typeof setInterval> {
+	let [answers, answered] = [false, true];
+	socket.on("pong", () => {
+		answers = true;
+		answered = true;
+	});
+	const beats = setInterval(() => {
+		if (answers && !answered) return socket.terminate();
+		answered = false;
+		socket.ping();
+	}, BEAT_MS);
+	beats.unref();
+	return beats;
+}
+
+/** The conversation the start page's room went over to (`voice/protocol.ts`, `at`); undefined for anything else. */
+function placeOf(text: string): { readonly session: SessionId; readonly conversation: string } | undefined {
+	if (!text.startsWith('{"type":"at"')) return undefined;
+	try {
+		const { session, conversation } = JSON.parse(text) as { session?: unknown; conversation?: unknown };
+		return checkValue(SessionId, session) === undefined && checkValue(ConversationKey, conversation) === undefined
+			? { session: session as SessionId, conversation: conversation as string }
+			: undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 /** The page's log lines, which come over this connection too and stay here (`page-log.ts`); undefined for anything else. */
