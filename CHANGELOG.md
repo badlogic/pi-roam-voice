@@ -1,9 +1,13 @@
-## [0.4.1]
+## [0.4.1] - 2027-01-01
 
 ### Added
 
-- For other plugins: the door says live whether voice mode or dictation is on in a session or a conversation, for anybody (`watching`
-  in `contract.server.ts`), so that what else makes a sound can be quiet meanwhile. It doesn't say who.
+- **For other plugins**: the door says live whether voice mode or dictation is on in a session or a conversation, for anybody
+  (`watching` in `contract.server.ts`), so that what else makes a sound can be quiet meanwhile. It doesn't say who.
+
+### Fixed
+
+- A page that froze or lost its connection without a word no longer keeps its voice room open: it ends within half a minute.
 
 ## [0.4.0] - 2026-12-31
 

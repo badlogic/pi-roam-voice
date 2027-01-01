@@ -170,12 +170,12 @@ makes a place one of its own, `room` opens a voice room that speaks as the servi
 hands out no address and no token. It checks no caller: whoever holds it admits their own. Look it up when you need it instead
 of depending on this plugin; where this plugin isn't there, there is no door.
 
-`watching({ session, conversation? }, ctx)` (since 0.4.1) answers a watchable `true` or `false`: whether voice mode or dictation
-is on there, in the session or in one conversation of it, for anybody, live. Muted is still on. It is false at once when the last one turns
-it off, within some 5 seconds after the page was closed or left the conversation, and within half a minute after its
-connection was lost; a page loaded again and an update of this plugin don't show. Rooms that plugins open through the door don't
-count. It tells whoever holds the door that somebody has the microphone on there, not who. On an older version of this plugin
-`watching` is `undefined`.
+`watching({ session, conversation? }, ctx)` (since 0.4.1) answers a watchable `true` or `false`: whether voice mode or
+dictation is on there, in the session or in one conversation of it, for anybody, live. Muted is still on. It is false at
+once when the last one turns it off, within some 5 seconds after the page was closed or left the conversation, and within
+half a minute after its connection was lost; a page loaded again and an update of this plugin don't show. Rooms that
+plugins open through the door don't count. It tells whoever holds the door that somebody has the microphone on there, not
+who. On an older version of this plugin `watching` is `undefined`.
 
 ## Design
 
