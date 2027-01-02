@@ -18,6 +18,10 @@ use speech_engine::Said;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+/// From how many seconds of speech on, and how sure of a voice the detector must be, for a second try (`Speech::again`).
+const AGAIN_SPOKEN: f32 = 1.0;
+const AGAIN_VOICE: f32 = 0.8;
+
 /// The end-of-speech pause a client asks for.
 pub fn parse_silence(value: Option<&Value>) -> Result<f32, String> {
     let seconds = value.and_then(number).ok_or("silence must be a number of seconds")?;
@@ -58,19 +62,26 @@ pub fn samples(data: &[u8]) -> Vec<f32> {
     data.chunks_exact(2).map(|pair| i16::from_le_bytes([pair[0], pair[1]]) as f32 / 32768.0).collect()
 }
 
+/// An utterance that ended: when, how, its text to come, and its sound where that may be worth a second try.
+type Ended = (Instant, Turn, JoinHandle<anyhow::Result<Said>>, Option<Vec<f32>>);
+
 /// A connection's decodes: their texts go out in the order spoken, even when a later one is done first.
 pub struct Finals {
     decoder: Decoder,
-    order: mpsc::UnboundedSender<(Instant, Turn, JoinHandle<anyhow::Result<Said>>)>,
+    order: mpsc::UnboundedSender<Ended>,
 }
 
 impl Finals {
     pub fn new(speech: Arc<Speech>, out: Arc<Out>) -> Self {
-        let (order, mut texts) = mpsc::unbounded_channel::<(Instant, Turn, JoinHandle<anyhow::Result<Said>>)>();
+        let (order, mut texts) = mpsc::unbounded_channel::<Ended>();
         let judge = speech.clone();
         tokio::spawn(async move {
-            while let Some((started, turn, text)) = texts.recv().await {
-                match text.await {
+            while let Some((started, turn, text, sound)) = texts.recv().await {
+                let text = match (text.await, sound) {
+                    (Ok(Ok(said)), Some(sound)) if said.text.is_empty() => Ok(judge.again(&sound).await),
+                    (text, _) => text,
+                };
+                match text {
                     Ok(Ok(said)) => {
                         let noise = judge.noise(&said, turn.shape.voice);
                         let why = turn.line(&said, noise);
@@ -101,7 +112,9 @@ impl Finals {
     }
 
     pub fn end(&mut self, samples: Vec<f32>, turn: Turn) {
-        let _ = self.order.send((Instant::now(), turn, self.decoder.end(samples)));
+        // Sound that was surely a voice, for a while: what a cough or a door gives nothing for stays nothing.
+        let sound = (turn.shape.spoken >= AGAIN_SPOKEN && turn.shape.voice >= AGAIN_VOICE).then(|| samples.clone());
+        let _ = self.order.send((Instant::now(), turn, self.decoder.end(samples), sound));
     }
 
     pub fn forget(&mut self) {

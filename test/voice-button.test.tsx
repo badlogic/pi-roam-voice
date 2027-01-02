@@ -13,15 +13,16 @@ import { type ComponentPage, componentPage } from "@earendil-works/pi-roam/v1/te
 import { useThing } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
 import { type SpeechId, SpeechKind } from "../contract.ts";
+import { troubleOf } from "../list.ts";
 import { VoiceService } from "../own.ts";
 import { voicePlugin } from "../plugin.ts";
 import { SETTINGS_READ, SpeechSettings } from "../speech-settings.tsx";
-import { troubleOf } from "../trouble.tsx";
 import { VoiceButton, VoiceStatus } from "../voice-button.tsx";
 import { VoiceSection } from "../voice-settings.tsx";
 import { tapOf } from "../voice-setup.tsx";
 import { closeSpeech, openSpeech } from "./speech-service.node.ts";
 
+const PHONE = { width: 390, height: 844, phone: true };
 const BY = { kind: "plugin", plugin: voicePlugin.name } as const;
 
 /** The composer's two parts in the main conversation of a new session in Team, as a session's composer draws them. */
@@ -62,6 +63,25 @@ it("offers the downloads at the first tap where nobody set voice mode up, and st
 	page.calls.refuse(VoiceService, "download", new Error("No network here"));
 	await page.user.click(document.querySelector<HTMLElement>("[data-voice-downloads-act]")!);
 	await page.screen.findByText("No network here");
+});
+
+it("lists the downloads in lines that fit a phone, in English and German", async () => {
+	const page = await componentPage({ as: "owner", viewport: PHONE });
+	await composer(page);
+	await page.user.click(await button());
+	await waitFor(() => assert.equal(document.querySelectorAll("[data-voice-part]").length, 3));
+	for (const [language, word] of [
+		["en", /answers fastest/],
+		["de", /antwortet am schnellsten/],
+	] as const) {
+		page.setLanguage(language);
+		await page.screen.findByText(word);
+		const long = [...document.querySelectorAll<HTMLElement>("[data-voice-part] span, [data-voice-downloads] > span")]
+			.filter((one) => one.childElementCount === 0 && one.textContent !== "")
+			.filter((one) => one.getClientRects().length > 1 || one.offsetHeight > 30)
+			.map((one) => one.textContent);
+		assert.deepEqual(long, [], language);
+	}
 });
 
 it("says who can set it up to somebody who can't", async () => {

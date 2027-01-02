@@ -701,6 +701,51 @@ describe("the speech service run on this machine", () => {
 		});
 	});
 
+	it("is set up from another plugin's surface as from the page's: the same list in words, the same right, the same record", async () => {
+		const door = (await t.host.registry(SpeechDoors, context)).value!;
+		await asAdmin(async (ref, ctx) => {
+			await ref.setOwn!({ own: true }, ctx);
+			await until(ref.own!, (own) => own, within("this machine", ctx));
+			await until(ref.ownProgress!, ({ phase }) => phase === "ready", within("as the last case left it", ctx));
+			await (await ctx.get(VoiceService, {})).remove({ parts: ["supertonic", "qwen"] }, ctx);
+		});
+		await t.host.root(async (ctx) => {
+			const his = await door.setUp({ person: leo.person, language: "de" }, ctx);
+			const first = await until(his.now, ({ state }) => state === "unasked", within("nothing is there", ctx));
+			assert.deepEqual(
+				[first.may, first.parts.map(({ name, state, ticked }) => [name, state, ticked])],
+				[
+					false,
+					[
+						["Spracherkennung", "missing", true],
+						["Supertonic", "missing", true],
+						["Qwen", "missing", true],
+					],
+				],
+			);
+			assert.match(first.parts[1]!.line, /antwortet am schnellsten/);
+			assert.match(first.parts[1]!.licence, /^https:.*LICENSE$/);
+			await refused(his.download(["supertonic"], ctx), "forbidden");
+			const hers = await door.setUp({ person: anna.person }, ctx);
+			assert.equal(
+				(await until(hers.now, ({ may }) => may, within("she may", ctx))).parts[0]!.name,
+				"Speech recognition",
+			);
+			await hers.download(["supertonic"], ctx);
+			const done = await until(hers.now, ({ state }) => state === "ready", within("ready", ctx));
+			assert.deepEqual(
+				done.parts.map(({ state, share }) => [state, share]),
+				[
+					["ready", 1],
+					["ready", 1],
+					["missing", 0],
+				],
+			);
+			const kept = (await (await ctx.get(VoiceStore, {})).setups.all.page({}, 1, ctx)).items[0];
+			assert.deepEqual([kept?.licence, kept?.by], [LICENCE, anna.person]);
+		}, context);
+	});
+
 	it("removes its models and the acceptance: as before the setup, also where it ran before one was asked for", async () => {
 		const setUpHere = (ctx: Ctx<PiRoamPrincipal>) =>
 			ctx.get(VoiceService, {}).then(async (service) => {

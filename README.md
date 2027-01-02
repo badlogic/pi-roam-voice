@@ -232,6 +232,11 @@ if (typeof talk === "object") microphone.on("data", (samples) => talk.hear(sampl
 `say({ session, person, markdown, most?, language?, play, hush }, ctx)` (since 0.4.3) says a text once without a talk, and
 answers what stops it; `undefined` while somebody talks in the page or speech can't be used.
 
+`setUp({ person, language? }, ctx)` (since 0.5.0) offers the downloads of voice mode on your own surface: `now`, live,
+whether this person may, how far it is, and the parts with our name, line, size and licence, as the page's list has them;
+and `download(engines, ctx)`, the page's own download as this person, which accepts the licences in their name. Call it
+only for what the person asked for.
+
 ## Design
 
 - **Its own speech server is a process of the Pi's server** (`own-process.ts`), never of a session's worker, held from the
@@ -270,7 +275,8 @@ answers what stops it; `undefined` while somebody talks in the page or speech ca
 | --- | --- |
 | `contract.ts` | what other plugins may use in every facet: the Speech service kind and the speech service tools |
 | `own.ts` | what only this plugin's facets share: `VoiceService`, `VoiceMode`, the preferences, the routes |
-| `contract.server.ts`, `door.ts` | speech for other plugins' server code: `at`, `look`, `give`, `room`, `watching`, `speaking`, `talk`, `say` |
+| `contract.server.ts`, `door.ts` | speech for other plugins' server code: `at`, `look`, `give`, `room`, `watching`, `speaking`, `talk`, `say`, `setUp` |
+| `list.ts`, `setting-up.ts` | the list of downloads in words, for the page and for another plugin's surface |
 | `store.ts` | the speech service's address and token handle, whether it runs on this machine, what is downloaded, what speaks, and what ends an utterance |
 | `server-check.ts` | whether a pi-speech, new enough, answers at an address |
 | `own-process.ts`, `own-speech.ts` | the plugin's own speech server: kept running, its download followed |

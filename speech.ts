@@ -348,6 +348,11 @@ async function deleteVoice(speech: SpeechAddress, voice: string, ctx: Ctx): Prom
 	});
 }
 
+/** Whether who was given `answers` at Global's things (`givesTo`) may manage its speech service. */
+export const manages = (
+	answers: Readonly<Record<string, { readonly kind: string; readonly ticks: readonly string[] }>>,
+) => Object.values(answers).some(({ kind, ticks }) => kind === SpeechKind.name && ticks.includes("manage"));
+
 /** Whether `principal` may send to session `session`'s agent (Send on its agent thing), as its answer is now. */
 export async function maySend(session: SessionId, principal: PiRoamPrincipal, ctx: Ctx): Promise<boolean> {
 	const access = await ctx.get(SessionAccess, { session, callerKey: callerKey(principal) });
@@ -458,9 +463,7 @@ export function serveSpeech(host: FacetHost<PiRoamPrincipal>): void {
 				if (state.failure.value !== null) await state.refresh(ctx);
 			});
 			const manage = self.derive([givesTo(self, PI_WORKSPACE, callerOfPrincipal(principal))], ([answers]) =>
-				Object.values(answers).some(
-					(answer) => answer?.kind === SpeechKind.name && answer.ticks.includes("manage"),
-				),
+				manages(answers),
 			);
 			const person = principal.kind === "person" ? principal.person : "";
 			const speakers = self.liveQuery(store.speakers.all, {}, { first: MOST });

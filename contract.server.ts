@@ -82,6 +82,32 @@ export type Talk = {
 	close(): void;
 };
 
+/** One of the things voice mode downloads, as our own list shows it. */
+export type SetUpPart = {
+	/** The recognizer (`parakeet`, always needed: it comes along by itself), or an engine that speaks. */
+	readonly part: "parakeet" | "supertonic" | "qwen";
+	/** As our list names it: "Speech recognition", "Supertonic", "Qwen". */
+	readonly name: string;
+	/** Our line under it: what it is, or what is wrong and what to do ("Slow here: answers may pause", "Not enough disk space"). */
+	readonly line: string;
+	readonly bytes: number;
+	/** Where its licence is read. */
+	readonly licence: string;
+	/** Our list has it ticked at first. */
+	readonly ticked: boolean;
+	readonly state: "missing" | "downloading" | "checking" | "ready" | "slow" | "unsupported" | "failed";
+	/** How much of it is here, 0 to 1. */
+	readonly share: number;
+};
+
+export type SetUpNow = {
+	/** The person may download: Manage on Global's Speech service, as on our page. */
+	readonly may: boolean;
+	/** `ready`: he can speak. `elsewhere`: speech runs on another machine that doesn't answer; only an admin's Settings help. */
+	readonly state: "ready" | "unasked" | "starting" | "downloading" | "failed" | "elsewhere";
+	readonly parts: readonly SetUpPart[];
+};
+
 /** Speech for server code. Each call finds the server as it is now: nothing it answers is kept over a restart of it. */
 export type SpeechDoor = {
 	/**
@@ -166,6 +192,18 @@ export type SpeechDoor = {
 		},
 		ctx: Ctx,
 	): Promise<(() => void) | undefined>;
+	/**
+	 * Since 0.5.0: what voice mode needs to be downloaded on this Pi, live, with our words in `language` (English or German), and the
+	 * download itself as `person`: with their right, and kept with their name as accepting the licences. Call `download` only for
+	 * what this person asked for. `parts`: the engines, one at least; also later, to add one. Refused without the right.
+	 */
+	setUp(
+		at: { readonly person: PersonId; readonly language?: string | undefined },
+		ctx: Ctx,
+	): Promise<{
+		readonly now: Watchable<SetUpNow>;
+		download(parts: readonly ("supertonic" | "qwen")[], ctx: Ctx): Promise<void>;
+	}>;
 };
 
 /** The door, the voice plugin's one contribution; `undefined` while it isn't there. */

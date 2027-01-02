@@ -6,27 +6,16 @@
 import { Button, Checkbox, Link, Meter } from "@earendil-works/elanor-react";
 import { ErrorLine, type Held, SheetFrame, useAction, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { QWEN_LICENCE, RECOGNIZER, VOICES_LICENCE } from "./licences.ts";
+import { LICENCES, lineOf, NAMES, ticksOf } from "./list.ts";
 import { messages } from "./messages.ts";
 import { PART_BYTES, PARTS, type Part, type PartState, SPEAKERS, type VoiceService } from "./own.ts";
 import { isBusy, presentIn, together } from "./parts.ts";
-import { troubleOf } from "./trouble.tsx";
 import styles from "./voice.module.css";
 
 /** What the list reads of the speech service. */
 export const DOWNLOADS_READ = ["setup", "manage", "parts"] as const;
 
 type Service = Held<typeof VoiceService, typeof DOWNLOADS_READ>;
-
-/** The names of the engines, as they are. */
-export const NAMES: Readonly<Record<Part, string>> = { parakeet: "Parakeet", supertonic: "Supertonic", qwen: "Qwen" };
-
-/** Where each part's licence is read. */
-export const LICENCES: Readonly<Record<Part, string>> = {
-	parakeet: RECOGNIZER,
-	supertonic: VOICES_LICENCE,
-	qwen: QWEN_LICENCE,
-};
 
 /** Tenths of a gigabyte, as a row shows them: a total is their sum, so it adds up for who reads it. */
 const tenths = (bytes: number) => Math.round(bytes / 1e8);
@@ -46,13 +35,11 @@ export function DownloadList({ service, onStart, beside }: Props) {
 	const action = useAction(service);
 	const [ticks, setTicks] = useState<{ readonly [part in Part]?: boolean }>({});
 	const present = presentIn(parts);
-	// Nothing there yet: all of it, unless somebody says otherwise.
 	const nothing = present.length === 0;
+	const first = ticksOf(parts);
 	const can = (part: Part) => parts[part].state !== "unsupported";
 	const ticked = (part: Part) =>
-		can(part) &&
-		(present.includes(part) ||
-			(part === "parakeet" ? true : (ticks[part] ?? (nothing || parts[part].state === "failed"))));
+		can(part) && (present.includes(part) || (part === "parakeet" ? true : (ticks[part] ?? first.includes(part))));
 	const adds = PARTS.filter((part) => ticked(part) && !present.includes(part));
 	const going = isBusy(parts) || setup.state === "starting" || setup.state === "downloading";
 	const failed = PARTS.some((part) => parts[part].state === "failed") || setup.state === "failed";
@@ -167,23 +154,6 @@ function Total({ service }: { readonly service: Service }) {
 }
 
 const allTenths = (all: readonly Part[]) => all.reduce((sum, part) => sum + tenths(PART_BYTES[part]), 0);
-
-/** Why a download failed, in a few words. */
-const TROUBLES = {
-	space: "dlNoSpace",
-	connection: "dlNoConnection",
-	checksum: "dlDamaged",
-	other: "dlWrong",
-} as const;
-
-/** What stands under a part's name, as its message: what it is for, or what is wrong. */
-export function lineOf(part: Part, { state, problem }: PartState) {
-	if (state === "failed") return TROUBLES[troubleOf(problem ?? "")];
-	if (state === "unsupported") return "dlUnsupported" as const;
-	if (state === "slow") return "dlSlow" as const;
-	if (state === "checking") return "dlChecking" as const;
-	return ({ parakeet: "dlParakeet", supertonic: "dlSupertonic", qwen: "dlQwen" } as const)[part];
-}
 
 /** What stands at a part's end: its size, how far it is, that it is there or failed. */
 export function useEnd(): (part: Part, now: PartState) => string {

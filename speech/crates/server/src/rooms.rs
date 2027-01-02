@@ -120,6 +120,8 @@ struct Inner {
     voice: Voice,
     speed: Option<f32>,
     language: &'static str,
+    /// The language an answer was surely in last, for the ones too short to tell ("Done."); forgotten with the voice.
+    sure: Option<&'static str>,
     /// The answer last asked for, and the language it is in.
     spoken: Option<(String, &'static str)>,
     pending: VecDeque<Utterance>,
@@ -349,6 +351,9 @@ impl Inner {
             None => voice.languages().iter().find(|(code, _)| *code == self.language).unwrap_or(&voice.languages()[0]).0,
             language => resolve_language(&voice, language)?,
         };
+        if voice != self.voice || language != self.language {
+            self.sure = None;
+        }
         (self.voice, self.speed, self.language) = (voice, speed, language);
         let mut message = self.settings();
         message["type"] = "config".into();
@@ -371,14 +376,17 @@ impl Inner {
             }
         }
         // Qwen is told the language of its voice, unless an answer is surely in another one: from its first long sentence
-        // that is, to its end.
+        // that is, to its end, and for the next ones until they tell themselves.
         let answer = id.rsplit_once('-').map_or(id, |(answer, _)| answer);
         let before = self.spoken.take().filter(|(of, _)| of == answer).map(|(_, language)| language);
         let language = match &self.voice {
             Voice::Quick(_) => self.language,
             Voice::Natural(voice) => {
                 let sure = (text.chars().filter(|c| c.is_alphabetic()).count() >= SURE).then(|| english_or_german(text)).flatten();
-                sure.or(before).unwrap_or_else(|| spoken_by(voice, self.language))
+                self.sure = sure.or(self.sure);
+                // Where another language is set, that is what is wanted of what doesn't tell.
+                let last = self.sure.filter(|_| matches!(self.language, "en" | "de"));
+                sure.or(before).or(last).unwrap_or_else(|| spoken_by(voice, self.language))
             }
         };
         self.spoken = Some((answer.into(), language));
@@ -421,6 +429,7 @@ impl Room {
                 voice: Voice::Quick(VOICES[0].0),
                 speed: None,
                 language: LANGUAGES[0].0,
+                sure: None,
                 spoken: None,
                 pending: VecDeque::new(),
                 current: None,
@@ -1099,7 +1108,10 @@ mod tests {
             assert_eq!(ask(&mut inner, &format!("{voice}{set}a-0"), "Hello, the tests are green."), short, "{voice}: too short to say");
             assert_eq!(ask(&mut inner, &format!("{voice}{set}a-1"), LONG), long);
             assert_eq!(ask(&mut inner, &format!("{voice}{set}a-2"), "Done."), long, "to its end");
-            assert_eq!(ask(&mut inner, &format!("{voice}{set}b-0"), "Okay."), short, "another answer");
+            assert_eq!(ask(&mut inner, &format!("{voice}{set}b-0"), "Okay."), if set == "fr" { short } else { long }, "another answer, as the last one");
+            const GERMAN: &str = "Ich schaue mir die Datei an und sage dir dann, was damit nicht stimmt.";
+            let german = ask(&mut inner, &format!("{voice}{set}c-0"), GERMAN);
+            assert_eq!((german, ask(&mut inner, &format!("{voice}{set}d-0"), "Fertig.")), ("de", if set == "fr" { "fr" } else { "de" }));
         }
         drop(inner);
         std::fs::remove_dir_all(dir).unwrap();

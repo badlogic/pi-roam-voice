@@ -620,6 +620,32 @@ impl Speech {
         Ok(self.decode(Arc::new(samples), &self.finals).await?.text)
     }
 
+    /// What was said in `samples`, of which the recognizer made nothing although somebody spoke: it does so now and then of
+    /// what begins within a sentence or is cut off. A trace of noise cures 9 in 10 of those, and leaving out the quiet before
+    /// the first word some of the rest. Only what it is sure of counts: it makes "Ha ha ha." of a laugh too.
+    pub async fn again(self: &Arc<Self>, samples: &[f32]) -> Result<Said> {
+        let started = Instant::now();
+        let mut line = "nothing again".to_string();
+        let mut found = Said::default();
+        for (how, samples) in [("with a trace of noise", traced(samples)), ("without its quiet start", samples[AGAIN_LESS.min(samples.len())..].to_vec())] {
+            if samples.is_empty() {
+                continue;
+            }
+            let said = self.decode(Arc::new(samples), &self.finals).await?;
+            if said.text.is_empty() {
+                continue;
+            }
+            let (words, sure) = (said.text.split_whitespace().count(), said.sure);
+            if sure >= AGAIN_SURE {
+                (line, found) = (format!("{words} words {how} ({sure:.2})"), said);
+                break;
+            }
+            line = format!("{words} words {how}, too unsure ({sure:.2})");
+        }
+        eprintln!("turn: once more, as nothing was recognized: {line}, {} ms", started.elapsed().as_millis());
+        Ok(found)
+    }
+
     async fn decode(self: &Arc<Self>, samples: Arc<Vec<f32>>, turns: &Semaphore) -> Result<Said> {
         let _turn = turns.acquire().await?;
         let speech = self.clone();
@@ -630,6 +656,24 @@ impl Speech {
     pub async fn interim(self: &Arc<Self>, samples: Vec<f32>) -> Result<Said> {
         self.decode(Arc::new(samples), &self.interims).await
     }
+}
+
+/// How sure the recognizer must be of what it hears at a second try: of words it mostly was 0.9 and more, of laughs and coughs at
+/// most 0.62 (469 open recordings of noises).
+const AGAIN_SURE: f32 = 0.75;
+/// How much of the start is left out then, in samples: most of what is kept from before the first word.
+const AGAIN_LESS: usize = crate::segmenter::RATE * 6 / 10;
+
+/// `samples` with noise a twentieth as loud as their loudest, the same each time.
+fn traced(samples: &[f32]) -> Vec<f32> {
+    let loud = samples.iter().fold(0.0f32, |most, sample| most.max(sample.abs())) / 20.0;
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    samples.iter().map(|sample| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        sample + ((state >> 40) as f32 / 8_388_608.0 - 1.0) * loud
+    }).collect()
 }
 
 /// Decodes one connection's utterances, ahead of their end where a pause allows it.

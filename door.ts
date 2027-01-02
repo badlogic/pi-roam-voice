@@ -19,6 +19,7 @@ import { type Ends, type Speaker, type SpeechId, SpeechKind } from "./contract.t
 import { Listening } from "./listening.ts";
 import { DEFAULT_PAUSE, MAX_PAUSE, type Voices } from "./own.ts";
 import { voicePlugin } from "./plugin.ts";
+import { setUp } from "./setting-up.ts";
 import { endsNow, ServiceState, type SpeechAddress, speakerOf, usableSpeech, withToken } from "./speech.ts";
 import { speaking } from "./spoken.ts";
 import { MOST, VoiceStore } from "./store.ts";
@@ -148,6 +149,7 @@ export const DOOR: SpeechDoor = {
 	speaking,
 	talk: openTalk,
 	say: sayOnce,
+	setUp,
 	room: async (speech, room, person, ctx) => {
 		const address = await usableSpeech(ctx);
 		if (address === undefined) return undefined;
