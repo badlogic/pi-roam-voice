@@ -621,26 +621,23 @@ impl Speech {
     }
 
     /// What was said in `samples`, of which the recognizer made nothing although somebody spoke: it does so now and then of
-    /// what begins within a sentence or is cut off. A trace of noise cures 9 in 10 of those, and leaving out the quiet before
-    /// the first word some of the rest. Only what it is sure of counts: it makes "Ha ha ha." of a laugh too.
+    /// what begins within a sentence or is cut off. A second of silence in front cures nearly all of those, more of it all
+    /// around and a trace of noise the rest. Only some words it is sure of count: it makes "Yeah." of a noise and "Ha-ha-ha." of a laugh too.
     pub async fn again(self: &Arc<Self>, samples: &[f32]) -> Result<Said> {
         let started = Instant::now();
         let mut line = "nothing again".to_string();
         let mut found = Said::default();
-        for (how, samples) in [("with a trace of noise", traced(samples)), ("without its quiet start", samples[AGAIN_LESS.min(samples.len())..].to_vec())] {
-            if samples.is_empty() {
-                continue;
-            }
+        for (how, samples) in [("after silence", surrounded(samples, 1, 0, 0.0)), ("in silence and a trace of noise", surrounded(samples, 1, 2, 0.05))] {
             let said = self.decode(Arc::new(samples), &self.finals).await?;
             if said.text.is_empty() {
                 continue;
             }
             let (words, sure) = (said.text.split_whitespace().count(), said.sure);
-            if sure >= AGAIN_SURE {
+            if sure >= AGAIN_SURE && words >= AGAIN_WORDS {
                 (line, found) = (format!("{words} words {how} ({sure:.2})"), said);
                 break;
             }
-            line = format!("{words} words {how}, too unsure ({sure:.2})");
+            line = format!("{words} words {how}, too few or too unsure ({sure:.2})");
         }
         eprintln!("turn: once more, as nothing was recognized: {line}, {} ms", started.elapsed().as_millis());
         Ok(found)
@@ -658,17 +655,18 @@ impl Speech {
     }
 }
 
-/// How sure the recognizer must be of what it hears at a second try: of words it mostly was 0.9 and more, of laughs and coughs at
-/// most 0.62 (469 open recordings of noises).
+/// How sure the recognizer must be of what it hears at a second try, and how many words it must be at least. Of 469 open
+/// recordings of noises three became a single word it was sure of, and none more.
+const AGAIN_WORDS: usize = 3;
 const AGAIN_SURE: f32 = 0.75;
-/// How much of the start is left out then, in samples: most of what is kept from before the first word.
-const AGAIN_LESS: usize = crate::segmenter::RATE * 6 / 10;
 
-/// `samples` with noise a twentieth as loud as their loudest, the same each time.
-fn traced(samples: &[f32]) -> Vec<f32> {
-    let loud = samples.iter().fold(0.0f32, |most, sample| most.max(sample.abs())) / 20.0;
+/// `samples` with so many seconds of silence `before` and `after`, and over all of it noise as loud as `noise` of their
+/// loudest, the same each time.
+fn surrounded(samples: &[f32], before: usize, after: usize, noise: f32) -> Vec<f32> {
+    let silence = |seconds: usize| std::iter::repeat_n(0.0, seconds * crate::segmenter::RATE);
+    let loud = noise * samples.iter().fold(0.0f32, |most, sample| most.max(sample.abs()));
     let mut state = 0x9E37_79B9_7F4A_7C15u64;
-    samples.iter().map(|sample| {
+    silence(before).chain(samples.iter().copied()).chain(silence(after)).map(|sample| {
         state ^= state << 13;
         state ^= state >> 7;
         state ^= state << 17;

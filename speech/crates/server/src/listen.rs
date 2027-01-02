@@ -18,9 +18,9 @@ use speech_engine::Said;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-/// From how many seconds of speech on, and how sure of a voice the detector must be, for a second try (`Speech::again`).
+/// From how many seconds of speech on, and how sure of a voice the detector must be at least, for a second try (`Speech::again`).
 const AGAIN_SPOKEN: f32 = 1.0;
-const AGAIN_VOICE: f32 = 0.8;
+const AGAIN_VOICE: f32 = 0.6;
 
 /// The end-of-speech pause a client asks for.
 pub fn parse_silence(value: Option<&Value>) -> Result<f32, String> {
@@ -112,7 +112,7 @@ impl Finals {
     }
 
     pub fn end(&mut self, samples: Vec<f32>, turn: Turn) {
-        // Sound that was surely a voice, for a while: what a cough or a door gives nothing for stays nothing.
+        // A voice, and for a while: a click or a knock is not tried again.
         let sound = (turn.shape.spoken >= AGAIN_SPOKEN && turn.shape.voice >= AGAIN_VOICE).then(|| samples.clone());
         let _ = self.order.send((Instant::now(), turn, self.decoder.end(samples), sound));
     }

@@ -139,11 +139,10 @@ recording now and then that begins within a sentence (none of 524 such pieces, b
 (`VOICE_LEAST_SURE`; 0: never), but never "stop". Measured on throat noises of VocalSound and FSD50K that had become short texts: 7
 in 10 dropped. Short answers in real calls (eot-bench): 2 in 100 dropped. Cups, doors, knocks and keys never got as far as a text.
 
-**Now and then the recognizer makes nothing of real words**, mostly of something that begins within a sentence or is cut off (some 1 in
-300 such pieces of open voices, 1 in 60 of a synthetic one). Where the detector was sure of a voice (0.8) for a second or more, it
-hears the same once more with a trace of noise, then without the quiet before the first word, which gave 21 of 22 such pieces their
-words; it must be sure of them (0.75), so a laugh or a cough stays nothing. The log says so: `turn: once more, as nothing was recognized: 4
-words with a trace of noise (0.94), 180 ms`.
+**Now and then the recognizer makes nothing of real words**, mostly of something that begins within a sentence or is cut off. Where
+the detector heard a voice (0.6) for a second or more, it is given the same once more after a second of silence, then in silence and a
+trace of noise. It must be sure (0.75) of three words or more, so a laugh or a cough stays nothing: none of 469 noises of MUSAN and
+others became words that way. The log says so: `turn: once more, as nothing was recognized: 4 words after silence (0.94), 180 ms`.
 
 **The log says why** each utterance ended, never what was said: `turn: sent: sounds finished (0.81) after 0.42 s of silence; 2.3 s of
 speech, 4 words, recognizer 0.95, voice 0.88`. The `final` carries the same as `why`.
