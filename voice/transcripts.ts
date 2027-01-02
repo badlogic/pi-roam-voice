@@ -50,6 +50,7 @@ export class PendingTranscripts {
 	readonly #items: Pending[] = [];
 	#flushing: Promise<void> | undefined;
 	#again = false;
+	#generation = 0;
 	#retry: ReturnType<typeof setTimeout> | undefined;
 	#waiting = false;
 	readonly #carried: string[] = [];
@@ -90,8 +91,10 @@ export class PendingTranscripts {
 	 * person's messages it withdrew go with the next message.
 	 */
 	stopping(stop: Promise<{ readonly restored: readonly string[] }>): void {
+		const generation = this.#generation;
 		const settled = stop
 			.then(({ restored }) => {
+				if (this.#generation !== generation) return;
 				if (restored.length > 0) this.#options.log(`stopped; ${restored.length} queued message(s) kept`);
 				this.carry(restored);
 			})
@@ -137,6 +140,7 @@ export class PendingTranscripts {
 	}
 
 	clear(): void {
+		this.#generation++;
 		clearTimeout(this.#retry);
 		clearTimeout(this.#carryTimer);
 		this.#carried.length = 0;
@@ -153,6 +157,7 @@ export class PendingTranscripts {
 			for (let item = this.#items[0]; item; item = this.#items[0]) {
 				// A stop in flight first: a message sent meanwhile would be withdrawn by it.
 				if (this.#stop) await this.#stop;
+				if (!this.#items.includes(item)) continue;
 				if (!item.attempted && this.#carried.length > 0) {
 					clearTimeout(this.#carryTimer);
 					item.text = [...this.#carried.splice(0), item.text].join("\n\n");
@@ -186,12 +191,14 @@ export class PendingTranscripts {
 							log(`stopped; ${restored.length} queued message(s) of yours go with this one`);
 						} else log("stopped");
 					}
+					if (!this.#items.includes(item)) continue;
 					await chat.send(item.text, item.requestId);
 					const at = this.#items.indexOf(item);
 					if (at >= 0) this.#items.splice(at, 1);
 					this.#setWaiting(false);
 					log(`sent (${this.#items.length} waiting)`);
 				} catch (error) {
+					if (!this.#items.includes(item)) continue;
 					if (isTransient(error)) {
 						log(`send failed, kept for another try: ${messageOf(error)}`);
 						this.#setWaiting(true);

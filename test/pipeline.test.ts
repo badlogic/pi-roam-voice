@@ -167,6 +167,45 @@ describe("voice transcripts waiting for the conversation", () => {
 		assert.deepEqual(calls, ["stop", "send first thought\n\nsecond thought"]);
 	});
 
+	it("waits for a stop across clear without carrying its withdrawn messages", async () => {
+		const { queue, target, calls } = setup();
+		const stop = Promise.withResolvers<{ restored: string[] }>();
+		target.send = async (text) => calls.push(text);
+		queue.stopping(stop.promise);
+		queue.clear();
+		queue.push("new", false);
+		assert.deepEqual(calls, []);
+		stop.resolve({ restored: ["withdrawn"] });
+		await queue.flush();
+		assert.deepEqual(calls, ["new"]);
+	});
+
+	for (const busy of [false, true]) {
+		it(`drops a transcript cleared while waiting for ${busy ? "the busy run" : "a barge-in"} to stop`, async () => {
+			const { queue, target, calls } = setup({ busy });
+			const stop = Promise.withResolvers<{ restored: string[] }>();
+			target.stop = () => stop.promise;
+			target.send = async (text) => calls.push(text);
+			if (!busy) queue.stopping(stop.promise);
+			queue.push("old");
+			queue.clear();
+			queue.push("new", false);
+			stop.resolve({ restored: [] });
+			await queue.flush();
+			assert.deepEqual(calls, ["new"]);
+		});
+	}
+
+	it("ignores a refusal after the transcript was cleared", async () => {
+		const { queue, next, errors } = setup();
+		queue.push("old");
+		const send = await next();
+		queue.clear();
+		send.reject(new ChordError({ code: "forbidden", message: "no" }));
+		await queue.flush();
+		assert.deepEqual(errors, []);
+	});
+
 	it("does not stop again when a message is sent again after a link failure", async () => {
 		const { queue, calls, next, setTarget, target } = setup({ busy: true });
 		queue.push("once");
