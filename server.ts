@@ -24,6 +24,7 @@ import { serveRoutes } from "./routes.ts";
 import { serveSpeech } from "./speech.ts";
 import { serveSpoken } from "./spoken.ts";
 import { serveStore } from "./store.ts";
+import { serveTalks } from "./talk.ts";
 
 /** The switches off, per speech service tools thing. */
 const SpeechSwitches = voicePlugin.thingValue(SpeechToolsKind, "switches", switchesValue(SPEECH_SWITCHES));
@@ -37,6 +38,7 @@ export default defineFacet((host, self) => {
 	serveBridge(host);
 	serveListening(host);
 	serveSpoken(host);
+	serveTalks(host);
 	serveRoutes(host);
 	self.contribute(SpeechDoors, DOOR);
 	self.contribute(Preferences, [VoicePreference, SpeakingPreference, PausePreference, LongestPreference]);

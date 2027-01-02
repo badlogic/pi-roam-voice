@@ -14,6 +14,74 @@ import { voicePlugin } from "./plugin.ts";
 /** Who owns a voice room, and the language answers are spoken in there (`de`, `en`). */
 export type RoomPerson = { readonly id: string; readonly name: string; readonly language: string };
 
+/** What goes on in a talk: nobody speaks; the person does; the agent works and says nothing yet; its words are heard. */
+export type TalkPhase = "listening" | "hearing" | "thinking" | "speaking";
+
+/**
+ * Why a talk ended by itself, or didn't begin: `page`, somebody talks or dictates in Pi's page for this session; `missing`,
+ * speech can't be used there now (`look` says more); `taken`, another talk has this conversation; `mayNot`, the person may
+ * not send to the session's agent (any more); `gone`, the speech service went away; `replaced`, this plugin is being replaced
+ * or turned off: look the door up again and start anew; `failed`, something else, in the server's log.
+ */
+export type TalkEnd = "page" | "missing" | "taken" | "mayNot" | "gone" | "replaced" | "failed";
+
+/** What to show of a talk. */
+export type TalkWords = {
+	/** The person's words, also while they are being said; "" before the first and after `typed("")`. */
+	readonly mine: string;
+	/** The answer to them as it is written (Markdown), muted or not; "" from the moment something new is said. */
+	readonly answer: string;
+	/** It is on its way, and nothing of it is there. */
+	readonly thinks: boolean;
+	/** The answer is whole: the agent's run is over. */
+	readonly done: boolean;
+};
+
+export type TalkStart = {
+	readonly session: SessionId;
+	readonly conversation: ConversationKey;
+	/** Who talks. */
+	readonly person: PersonId;
+	/** What is spoken, both ways (`de`); left out, English or German, whichever each answer is. */
+	readonly language?: string | undefined;
+	/**
+	 * Places what the person said as a message, as yours (its author and words around it are your choice). A rejection tries
+	 * it again with the same `requestId` when it may pass (a lost link); a refusal drops it.
+	 */
+	send(text: string, requestId: string): Promise<unknown>;
+	/**
+	 * The next piece of speech, mono PCM of 16 bits, little-endian, at `rate` (24000 or 44100). Play it after the one before,
+	 * at once: what is heard when is reckoned from the lengths.
+	 */
+	play(rate: number, samples: Uint8Array): void;
+	/** Quiet at once: drop what wasn't played. */
+	hush(): void;
+	phase(now: TalkPhase): void;
+	/** What to show, each time it changed (`TalkWords`). */
+	words(now: TalkWords): void;
+	/** It ended by itself, once; nothing is called after it, after `close` or after `ctx` ended, nor before `talk` answered. */
+	ended(why: TalkEnd): void;
+};
+
+export type Talk = {
+	/**
+	 * What the microphone hears: mono PCM of 16 bits at 16 kHz, in pieces of any length, without your own playback in it
+	 * (echo cancellation is the caller's; what is left of it is told by its words).
+	 */
+	hear(samples: Uint8Array): void;
+	/** The microphone was closed: what was begun counts as said. `hear` opens it again. */
+	deaf(): void;
+	/** Muted, answers are only written (`words`); in the middle of a sentence it ends there. */
+	mute(on: boolean): void;
+	/** The person wrote `text` instead (you sent it): its answer is read, too. `""`: something else the agent answers. */
+	typed(text: string): void;
+	/** Says `markdown` besides the answers, after what is being said; `most`: no more than so many characters, whole sentences. */
+	say(markdown: string, most?: number): void;
+	/** Ends what is being said, and reads none of the answers there are any further; the talk goes on. */
+	cut(why: string): void;
+	close(): void;
+};
+
 /** Speech for server code. Each call finds the server as it is now: nothing it answers is kept over a restart of it. */
 export type SpeechDoor = {
 	/**
@@ -75,6 +143,29 @@ export type SpeechDoor = {
 		},
 		ctx: Ctx,
 	): Promise<() => void>;
+	/**
+	 * Since 0.4.3: a talk of `person` with the agent of `conversation`, run here as voice mode runs it on the page: a room
+	 * with the model and voice that count at the session, the end of speech as this Pi has it, broken-off sentences joined,
+	 * real words interrupt (noise and the echo of the answer don't), "stop" stops the run, each message goes once and in order,
+	 * answers are read aloud as they are written. The agent knows that it is talked with (`speaking`) for as long. You hear,
+	 * play and show. An answer being written when it begins isn't read.
+	 *
+	 * Answers the talk once it listens, or why it can't begin (a string). It lasts until `close`, the end of `ctx` (an `onLive`'s;
+	 * one that can't end is refused) or `ended`. The caller must have made sure that it is this person who talks; that they may
+	 * send is checked here, for as long as it lasts.
+	 */
+	talk?(start: TalkStart, ctx: Ctx): Promise<Talk | TalkEnd>;
+	/**
+	 * Since 0.4.3: says `markdown` once, without a talk, in the voice that counts at the session; quiet (`undefined`) while
+	 * somebody talks or dictates in Pi's page there, or speech can't be used. Answers what stops it; it also stops with `ctx`.
+	 */
+	say?(
+		what: Pick<TalkStart, "session" | "person" | "language" | "play" | "hush"> & {
+			readonly markdown: string;
+			readonly most?: number;
+		},
+		ctx: Ctx,
+	): Promise<(() => void) | undefined>;
 };
 
 /** The door, the voice plugin's one contribution; `undefined` while it isn't there. */

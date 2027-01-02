@@ -51,7 +51,7 @@ export type InterruptionDeps = {
 	/** Ends the candidate's stream: back to buffering, the room's VAD reset. */
 	dropStream: () => void;
 	/** What was held for more to come, and nothing came: it is a message now. */
-	release: (held: { text: string; stopped: boolean }) => void;
+	release: (held: Said) => void;
 	log: (message: string) => void;
 	now?: () => number;
 };
@@ -130,13 +130,13 @@ export function isEcho(text: string, said: readonly string[]): boolean {
 export type Sounded = { readonly text: string; readonly from: number; readonly to: number | undefined };
 
 /** How fast speech is taken to go while a sentence's end is not known. */
-const CHARS_PER_SECOND = 14;
+export const CHARS_PER_SECOND = 14;
 /**
  * How far a word may lie from where it is reckoned to be and still be the one heard: the way through the speaker, the
  * room and the recognizer (some 0.3 to 0.8 s), and the words of a sentence are not equally long.
  */
 const EARLY_MS = 1800;
-const LATE_MS = 700;
+export const LATE_MS = 700;
 
 /** Whether two words sound the same to a recognizer: the same but for a letter in every four. */
 function alike(a: string, b: string): boolean {
@@ -178,6 +178,41 @@ export function isShortEcho(text: string, sounded: readonly Sounded[], since: nu
 	);
 }
 
+/** Who takes what somebody said (`takeWords`). */
+export type WordsTaker = {
+	/** The agent works or speaks: there is something to stop. */
+	readonly isActive: boolean;
+	readonly chatMode?: boolean;
+	readonly agentName?: string | undefined;
+	/** Cuts the agent's speech, and never reads the rest of the answers known so far. */
+	cut(reason: string): void;
+	/** Stops the run, for a "stop". */
+	stop(): void;
+	/** It is a message; `interrupts`: a busy run is stopped before it goes. */
+	push(text: string, interrupts: boolean): void;
+};
+
+/** A final transcript with words: a stop command, or this person's message. */
+export function takeWords({ text, stopped, cut }: Said, to: WordsTaker): void {
+	// "Stop" whose interim already stopped the agent, or ended what it was saying, is still a stop, not a message.
+	if (isStopCommand(text) && (stopped || cut || to.isActive)) {
+		to.cut("stop command");
+		to.stop();
+		return;
+	}
+	const message = voiceMessage(text, to.chatMode ?? false, to.agentName);
+	// What the agent was saying is superseded by a message for it (in chat mode, people talking with each other leave it be).
+	if (message.interrupts) to.cut("new message");
+	// Talking to it interrupts, as in a conversation: a busy run is stopped before the first such message (unless its words
+	// stopped it already), so it is answered now. Work handed to a doer subagent keeps going.
+	to.push(message.text, message.interrupts && !stopped);
+}
+
+/** What somebody said, and whether its words had stopped the run or cut the agent's speech already. */
+export type Said = { readonly text: string; readonly stopped: boolean; readonly cut: boolean };
+type MaybeSaid = Omit<Said, "text"> & { readonly text: string | undefined };
+const NOTHING: MaybeSaid = { text: undefined, stopped: false, cut: false };
+
 /** One utterance the room reported (`speech_start`) and has not finished (`final`): what it did already, once each. */
 type Utterance = { at: number; candidate: boolean; cut: boolean; stopped: boolean; overlapped: boolean };
 
@@ -190,6 +225,7 @@ export class Interruption {
 	/** Finals held for the utterance that followed them without a pause (with whether they stopped the run). */
 	readonly #held: string[] = [];
 	#heldStopped = false;
+	#heldCut = false;
 	#heldTimer: ReturnType<typeof setTimeout> | undefined;
 	/** Until when what is held waits for more. */
 	#heldUntil: number | undefined;
@@ -201,6 +237,11 @@ export class Interruption {
 	/** A candidate streams and waits for the room to hear speech: the microphone keeps streaming while the agent speaks. */
 	get pending(): boolean {
 		return this.#candidate !== undefined;
+	}
+
+	/** What was said waits for more to come. */
+	get isHolding(): boolean {
+		return this.#held.length > 0;
 	}
 
 	/** The barge-in detector fired: its stream starts, nothing is interrupted yet. */
@@ -245,11 +286,11 @@ export class Interruption {
 
 	/**
 	 * The oldest open utterance's final transcript. `text`: what to send now, if anything (words, not the agent's own
-	 * heard back; with the finals held for it); `stopped`: whether those utterances stopped the run. It interrupts first
+	 * heard back; with the finals held for it); `stopped`, `cut`: what those utterances did already. It interrupts first
 	 * if its interim transcripts did not. Held when the next utterance already started, and up to UNFINISHED_MS when more
 	 * must come (`unfinished`; `silence`: the seconds since its last word).
 	 */
-	final(text: string, unfinished = false, silence = 0): { text: string | undefined; stopped: boolean } {
+	final(text: string, unfinished = false, silence = 0): MaybeSaid {
 		const utterance = this.#utterances.shift() ?? {
 			at: this.#now(),
 			candidate: false,
@@ -264,11 +305,12 @@ export class Interruption {
 		if (words) {
 			this.#held.push(text);
 			this.#heldStopped ||= utterance.stopped;
+			this.#heldCut ||= utterance.cut;
 		}
 		// Still talking: what was said goes with what follows.
 		if (this.#utterances.length > 0) {
 			if (words) this.#deps.log("final held: the next utterance already started");
-			return { text: undefined, stopped: false };
+			return NOTHING;
 		}
 		if (words) {
 			this.#heldUntil = unfinished ? this.#now() + UNFINISHED_MS - silence * 1000 : undefined;
@@ -285,10 +327,10 @@ export class Interruption {
 			this.#deps.log(`final held for ${(left / 1000).toFixed(1)} s: more must come`);
 			clearTimeout(this.#heldTimer);
 			this.#heldTimer = setTimeout(() => {
-				const { text: alone, stopped } = this.#release();
-				if (alone !== undefined) this.#deps.release({ text: alone, stopped });
+				const { text: alone, ...how } = this.#release();
+				if (alone !== undefined) this.#deps.release({ text: alone, ...how });
 			}, left);
-			return { text: undefined, stopped: false };
+			return NOTHING;
 		}
 		return this.#release();
 	}
@@ -297,19 +339,19 @@ export class Interruption {
 	 * Forgets the utterances in progress (the room's connection ended, the microphone was muted); held finals are
 	 * returned to be sent.
 	 */
-	reset(): { text: string | undefined; stopped: boolean } {
+	reset(): MaybeSaid {
 		this.#candidate = undefined;
 		this.#utterances.length = 0;
 		return this.#release();
 	}
 
-	#release(): { text: string | undefined; stopped: boolean } {
+	#release(): MaybeSaid {
 		clearTimeout(this.#heldTimer);
 		this.#heldUntil = undefined;
 		const text = this.#held.length > 0 ? this.#held.splice(0).join(" ") : undefined;
-		const stopped = this.#heldStopped;
-		this.#heldStopped = false;
-		return { text, stopped };
+		const [stopped, cut] = [this.#heldStopped, this.#heldCut];
+		[this.#heldStopped, this.#heldCut] = [false, false];
+		return { text, stopped, cut };
 	}
 
 	#consider(text: string, utterance: Utterance): void {
