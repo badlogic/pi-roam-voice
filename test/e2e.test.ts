@@ -719,7 +719,7 @@ describe("the speech service run on this machine", () => {
 					[
 						["Spracherkennung", "missing", true],
 						["Supertonic", "missing", true],
-						["Qwen", "missing", true],
+						["Qwen", "missing", false],
 					],
 				],
 			);

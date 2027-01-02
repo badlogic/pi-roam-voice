@@ -11,7 +11,7 @@
 - For other plugins: `watching`, `speaking`, `talk` and `say` are always there, and `contract.ts` holds what others may use and nothing
   else. What only this plugin uses moved to `own.ts`; the Speech service kind is served at version 5 alone.
 - The download list says what the two engines are for: Supertonic is smaller and answers fastest, Qwen sounds far better and
-  needs a strong machine.
+  needs a strong machine. At first Supertonic alone is ticked (1.2 GB); Qwen is one tap more.
 
 ### Fixed
 

@@ -15,8 +15,8 @@ export const LICENCES: Readonly<Record<Part, string>> = {
 	qwen: QWEN_LICENCE,
 };
 
-/** What is ticked where nothing is there yet: all of it. */
-const AT_FIRST: readonly Part[] = PARTS;
+/** What is ticked where nothing is there yet, beside the recognizer: the small one; Qwen is one tap more. */
+const AT_FIRST: readonly Part[] = ["supertonic"];
 
 /** What is ticked before anybody touches a tick: what is there, what failed, and at first `AT_FIRST`. */
 export function ticksOf(parts: PartStates): Part[] {
