@@ -1,23 +1,8 @@
-## [0.5.0]
 
-### Added
+- What was said is lost less often: where the speech recognizer makes nothing of something that was surely a voice, it tries
+  once more in another way.
 
-- **For other plugins**: `setUp` offers the downloads of voice mode on their own surface, with our words, sizes and licences.
-
-### Changed
-
-- **Needs Pi Roam 1.13**: update your Pi first. On Pi Roam 1.12 stay on 0.4.3; the README says how to install it there.
-- The agents' tools over the Speech service and the set's own take one line of every request, not two.
-- For other plugins: `watching`, `speaking`, `talk` and `say` are always there, and `contract.ts` holds what others may use and nothing
-  else. What only this plugin uses moved to `own.ts`; the Speech service kind is served at version 5 alone.
-- The download list says what the two engines are for: Supertonic is smaller and answers fastest, Qwen sounds far better and
-  needs a strong machine.
-
-### Fixed
-
-- With a German Qwen voice a short answer such as "Done." is said in the language of the answer before it.
-
-## [0.4.3]
+## [0.4.3] - 2027-01-01
 
 ### Added
 
